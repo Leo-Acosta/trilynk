@@ -1,4 +1,7 @@
 import crypto from "node:crypto";
+import fsSync from "node:fs";
+import fs from "node:fs/promises";
+import path from "node:path";
 
 export class InMemoryChatStore {
   constructor() {
@@ -45,4 +48,36 @@ export class InMemoryChatStore {
       .filter((message) => kind == null || message.kind === kind)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
+}
+
+export class PersistentChatStore extends InMemoryChatStore {
+  constructor({ filePath }) {
+    super();
+    this.filePath = filePath;
+  }
+
+  async init() {
+    await fs.mkdir(path.dirname(this.filePath), { recursive: true });
+    await touch(this.filePath);
+    this.messages = await readJsonl(this.filePath);
+  }
+
+  add(request) {
+    const message = super.add(request);
+    fsSync.appendFileSync(this.filePath, `${JSON.stringify(message)}\n`, "utf8");
+    return message;
+  }
+}
+
+async function touch(filePath) {
+  const handle = await fs.open(filePath, "a");
+  await handle.close();
+}
+
+async function readJsonl(filePath) {
+  const content = await fs.readFile(filePath, "utf8");
+  return content
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
 }

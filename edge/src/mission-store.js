@@ -1,4 +1,7 @@
 import crypto from "node:crypto";
+import fsSync from "node:fs";
+import fs from "node:fs/promises";
+import path from "node:path";
 
 export class InMemoryMissionStore {
   constructor() {
@@ -40,6 +43,38 @@ export class InMemoryMissionStore {
   }
 }
 
+export class PersistentMissionStore extends InMemoryMissionStore {
+  constructor({ filePath }) {
+    super();
+    this.filePath = filePath;
+  }
+
+  async init() {
+    await fs.mkdir(path.dirname(this.filePath), { recursive: true });
+    await touch(this.filePath);
+    this.records = await readJsonl(this.filePath);
+  }
+
+  add(request) {
+    const record = super.add(request);
+    fsSync.appendFileSync(this.filePath, `${JSON.stringify(record)}\n`, "utf8");
+    return record;
+  }
+}
+
 function round(value) {
   return Math.round(value * 100000) / 100000;
+}
+
+async function touch(filePath) {
+  const handle = await fs.open(filePath, "a");
+  await handle.close();
+}
+
+async function readJsonl(filePath) {
+  const content = await fs.readFile(filePath, "utf8");
+  return content
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
 }

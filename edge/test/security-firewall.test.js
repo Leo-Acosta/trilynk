@@ -49,6 +49,15 @@ test("blocks unsupported methods", async (t) => {
   await close();
 });
 
+test("allows only whitelisted mutation paths", async (t) => {
+  const { baseUrl, close } = await startTestServer(t);
+  const response = await fetch(`${baseUrl}/health`, { method: "PATCH" });
+
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).error, "mutation_path_not_allowed");
+  await close();
+});
+
 test("rate limits noisy local clients", async (t) => {
   const { baseUrl, close } = await startTestServer(t, {
     firewall: new LocalFirewall({ maxRequestsPerMinute: 2 })

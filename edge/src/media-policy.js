@@ -11,6 +11,23 @@ export const MEDIA_SESSION_STATUS = Object.freeze({
   REJECTED: "REJECTED"
 });
 
+export const VIDEO_TRANSPORT_POLICY = Object.freeze({
+  mode: "SIGNALING_ONLY",
+  primaryTransport: "HALOW_IP",
+  backupTransport: "LORA_CONTROL_ONLY",
+  allowedMediaTransports: ["HALOW_IP", "BACKHAUL"],
+  disallowedMediaTransports: ["LORA"],
+  loraFallback: ["SOS", "TEXT", "POSITION", "ACK"],
+  safeDegradation: [
+    "FREEZE_LAST_FRAME",
+    "STOP_MEDIA_PLANE",
+    "KEEP_LORA_CRITICAL_MESSAGES",
+    "LOG_LOCAL_EVENT"
+  ],
+  mediaPlaneActive: false,
+  operatorNotice: "LoRa is control fallback only; video requires an IP transport."
+});
+
 export function validateMediaRequest(request) {
   if (!Object.values(MEDIA_KIND).includes(request.kind)) {
     return { ok: false, reason: "unsupported_media_kind" };

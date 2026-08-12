@@ -1,11 +1,22 @@
-const SAFE_METHODS = new Set(["GET", "POST", "OPTIONS"]);
+const SAFE_METHODS = new Set(["GET", "POST", "PATCH", "DELETE", "OPTIONS"]);
 const MUTATING_PATHS = [
   /^\/v1\/auth\/login$/,
   /^\/v1\/auth\/logout$/,
   /^\/v1\/security\/mission-mode$/,
   /^\/v1\/security\/operators\/[^/]+\/passphrase$/,
+  /^\/v1\/reports\/operation-export$/,
+  /^\/v1\/reports\/operation-export\/files\/[^/]+$/,
+  /^\/v1\/reports\/operation-export\/retention\/apply$/,
+  /^\/v1\/reports\/operation-export\/verify$/,
   /^\/v1\/events$/,
   /^\/v1\/chat\/messages$/,
+  /^\/v1\/mission\/config$/,
+  /^\/v1\/mission\/config\/validate$/,
+  /^\/v1\/mission\/config\/activate$/,
+  /^\/v1\/mission\/config\/close$/,
+  /^\/v1\/mission\/plan$/,
+  /^\/v1\/mission\/plan\/validate$/,
+  /^\/v1\/mission\/plan\/publish-cot$/,
   /^\/v1\/mission\/records$/,
   /^\/v1\/media\/sessions$/,
   /^\/v1\/media\/sessions\/[^/]+\/activate$/,
@@ -40,8 +51,8 @@ export class LocalFirewall {
     if (remote !== "127.0.0.1" && remote !== "::1") {
       return this.reject("remote_not_loopback", 403, { method, remote, host, path: url.pathname });
     }
-    if (method === "POST" && !MUTATING_PATHS.some((pattern) => pattern.test(url.pathname))) {
-      return this.reject("post_path_not_allowed", 404, { method, remote, host, path: url.pathname });
+    if (["POST", "PATCH", "DELETE"].includes(method) && !MUTATING_PATHS.some((pattern) => pattern.test(url.pathname))) {
+      return this.reject("mutation_path_not_allowed", 404, { method, remote, host, path: url.pathname });
     }
     const rate = this.checkRate(remote);
     if (!rate.ok) {

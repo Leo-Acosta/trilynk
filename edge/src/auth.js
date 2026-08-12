@@ -3,10 +3,14 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 export const ROLE_PERMISSIONS = {
-  operator: ["chat:send", "mission:write", "media:signal", "lora:sos", "security:view"],
+  operator: ["chat:send", "mission:write", "mission:view", "media:signal", "lora:sos", "security:view"],
   supervisor: [
     "chat:send",
     "mission:write",
+    "mission:view",
+    "mission:configure",
+    "mission:activate",
+    "plan:publish",
     "media:signal",
     "lora:sos",
     "security:view",
@@ -17,6 +21,10 @@ export const ROLE_PERMISSIONS = {
   admin: [
     "chat:send",
     "mission:write",
+    "mission:view",
+    "mission:configure",
+    "mission:activate",
+    "plan:publish",
     "media:signal",
     "lora:sos",
     "security:view",

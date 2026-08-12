@@ -1,4 +1,7 @@
-import { AIR_COMMAND, AIR_MODE, validateAirCommand } from "./air-policy.js";
+import { AIR_COMMAND, AIR_MODE, AIR_OPERATION_POLICY, evaluateAirReadiness, validateAirCommand } from "./air-policy.js";
+import fsSync from "node:fs";
+import fs from "node:fs/promises";
+import path from "node:path";
 
 export const DEFAULT_GEOFENCE = Object.freeze({
   id: "ba-training-box",
@@ -10,11 +13,13 @@ export class AirSimulator {
   constructor({
     vehicleId = "trilynk-air-sim-1",
     geofence = DEFAULT_GEOFENCE,
-    home = { lat: -34.6037, lon: -58.3816, alt: 30 }
+    home = { lat: -34.6037, lon: -58.3816, alt: 30 },
+    filePath = null
   } = {}) {
     this.vehicleId = vehicleId;
     this.geofence = geofence;
     this.home = home;
+    this.filePath = filePath;
     this.telemetry = {
       vehicleId,
       mode: AIR_MODE.SIMULATED,
@@ -27,12 +32,31 @@ export class AirSimulator {
     this.audit = [];
   }
 
+  async init() {
+    if (!this.filePath) return;
+    await fs.mkdir(path.dirname(this.filePath), { recursive: true });
+    try {
+      const stored = JSON.parse(await fs.readFile(this.filePath, "utf8"));
+      this.telemetry = stored.telemetry ?? this.telemetry;
+      this.audit = Array.isArray(stored.audit) ? stored.audit : [];
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      this.persist();
+    }
+  }
+
   status() {
     return {
       vehicleId: this.vehicleId,
       mode: AIR_MODE.SIMULATED,
       realHardwareConnected: false,
       allowedCommands: Object.values(AIR_COMMAND),
+      policy: AIR_OPERATION_POLICY,
+      readiness: evaluateAirReadiness({
+        telemetry: this.telemetry,
+        geofence: this.geofence,
+        policy: AIR_OPERATION_POLICY
+      }),
       geofence: this.geofence
     };
   }
@@ -48,10 +72,14 @@ export class AirSimulator {
       commandType: command?.type ?? "UNKNOWN",
       accepted: validation.ok,
       reason: validation.ok ? null : validation.reason,
-      at: now
+      at: now,
+      before: this.telemetry,
+      operator: command?.operatorId ?? "local",
+      correlationId: command?.correlationId ?? `air-${Date.parse(now)}-${this.audit.length + 1}`
     };
     this.audit.push(auditEntry);
     if (!validation.ok) {
+      this.persist();
       return { accepted: false, auditEntry, telemetry: this.telemetry };
     }
     if (command.type === AIR_COMMAND.SET_SIMULATED_POSITION) {
@@ -73,11 +101,33 @@ export class AirSimulator {
         lastUpdatedAt: now
       };
     }
+    auditEntry.after = this.telemetry;
+    this.persist();
     return { accepted: true, auditEntry, telemetry: this.telemetry };
   }
 
   auditLog() {
     return [...this.audit];
+  }
+
+  snapshot() {
+    return {
+      vehicleId: this.vehicleId,
+      geofence: this.geofence,
+      home: this.home,
+      telemetry: this.telemetry,
+      audit: this.auditLog()
+    };
+  }
+
+  persist() {
+    if (!this.filePath) return;
+    fsSync.mkdirSync(path.dirname(this.filePath), { recursive: true });
+    fsSync.writeFileSync(this.filePath, JSON.stringify({
+      version: 1,
+      ...this.snapshot(),
+      persistedAt: new Date().toISOString()
+    }, null, 2));
   }
 }
 

@@ -16,6 +16,14 @@ test("reports simulated air status and telemetry", async (t) => {
 
   assert.equal(status.status, 200);
   assert.equal(statusBody.realHardwareConnected, false);
+  assert.equal(statusBody.policy.commandPlane, "SIMULATION_ONLY");
+  assert.equal(statusBody.policy.linkPolicy.fallback, "LORA_POSITION_SOS_ONLY");
+  assert.ok(statusBody.policy.requiredProtections.includes("ROLE_AIR_COMMAND"));
+  assert.equal(statusBody.readiness.status, "READY_SIMULATED");
+  assert.equal(statusBody.readiness.checks.insideGeofence, true);
+  assert.equal(statusBody.readiness.endurance.source, "SIMULATED_ESTIMATE");
+  assert.equal(statusBody.readiness.endurance.reserveState, "NOMINAL");
+  assert.equal(statusBody.readiness.endurance.reservePercent, 20);
   assert.equal(telemetryBody.telemetry.armed, false);
   assert.equal(telemetryBody.telemetry.mode, "SIMULATED");
   await close();

@@ -16,6 +16,11 @@ test("reports media signaling status", async (t) => {
   assert.equal(body.pttAudio, "SIGNALING_ONLY");
   assert.equal(body.mediaPlaneActive, false);
   assert.deepEqual(body.disallowedTransports, ["LORA"]);
+  assert.equal(body.videoTransportPolicy.primaryTransport, "HALOW_IP");
+  assert.equal(body.videoTransportPolicy.backupTransport, "LORA_CONTROL_ONLY");
+  assert.equal(body.videoTransportPolicy.mediaPlaneActive, false);
+  assert.ok(body.videoTransportPolicy.loraFallback.includes("POSITION"));
+  assert.ok(body.videoTransportPolicy.safeDegradation.includes("FREEZE_LAST_FRAME"));
   await close();
 });
 

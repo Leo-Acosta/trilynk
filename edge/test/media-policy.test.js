@@ -6,7 +6,8 @@ import {
   endSession,
   MEDIA_KIND,
   MEDIA_SESSION_STATUS,
-  validateMediaRequest
+  validateMediaRequest,
+  VIDEO_TRANSPORT_POLICY
 } from "../src/media-policy.js";
 
 test("rejects media over LoRa", () => {
@@ -28,6 +29,16 @@ test("accepts video signaling over ip", () => {
   });
 
   assert.equal(result.ok, true);
+});
+
+test("defines hardened video transport policy", () => {
+  assert.equal(VIDEO_TRANSPORT_POLICY.primaryTransport, "HALOW_IP");
+  assert.equal(VIDEO_TRANSPORT_POLICY.backupTransport, "LORA_CONTROL_ONLY");
+  assert.equal(VIDEO_TRANSPORT_POLICY.mediaPlaneActive, false);
+  assert.ok(VIDEO_TRANSPORT_POLICY.allowedMediaTransports.includes("HALOW_IP"));
+  assert.ok(VIDEO_TRANSPORT_POLICY.disallowedMediaTransports.includes("LORA"));
+  assert.ok(VIDEO_TRANSPORT_POLICY.loraFallback.includes("POSITION"));
+  assert.ok(VIDEO_TRANSPORT_POLICY.safeDegradation.includes("FREEZE_LAST_FRAME"));
 });
 
 test("creates ptt signaling session and advances lifecycle", () => {
