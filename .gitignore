@@ -1,0 +1,15 @@
+.gradle/
+build/
+**/build/
+local.properties
+.toolchain/
+node_modules/
+**/node_modules/
+*.apk
+*.ap_
+*.jks
+*.keystore
+keystore.properties
+edge/data/
+distribution/artifacts/
+distribution/*.sig

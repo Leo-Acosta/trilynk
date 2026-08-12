@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>TRILYNK Command</title>
+    <link rel="stylesheet" href="/command/styles.css">
+  </head>
+  <body>
+    <div class="shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="mark" aria-hidden="true"></div>
+          <div>
+            <h1>TRILYNK</h1>
+            <p>Command</p>
+          </div>
+        </div>
+        <nav class="nav" aria-label="Secciones">
+          <button class="nav-button is-active" type="button" data-view="overview">Panel</button>
+          <button class="nav-button" type="button" data-view="operations">Comunicaciones</button>
+          <button class="nav-button" type="button" data-view="air">Air</button>
+          <button class="nav-button" type="button" data-view="logs">Eventos</button>
+        </nav>
+        <div class="sidebar-footer">
+          <span class="status-dot" id="node-dot"></span>
+          <span id="node-label">Sin datos</span>
+        </div>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <div>
+            <h2 id="view-title">Panel operativo</h2>
+            <p id="view-subtitle">Tres redes. Una sola operacion.</p>
+          </div>
+          <div class="actions">
+            <span class="operator-chip" id="operator-chip">Sin sesion</span>
+            <button class="button secondary" id="logout" type="button">Salir</button>
+            <button class="button secondary" id="toggle-auto" type="button">Auto: ON</button>
+            <button class="button primary" id="refresh" type="button">Actualizar</button>
+          </div>
+        </header>
+
+        <section class="view is-visible" id="view-overview">
+          <div class="summary-grid">
+            <article class="summary-card cyan">
+              <span>HaLow/IP</span>
+              <strong id="ip-chip">--</strong>
+              <small id="ip-detail">Transporte principal</small>
+            </article>
+            <article class="summary-card amber">
+              <span>LoRa</span>
+              <strong id="lora-chip">--</strong>
+              <small>SOS y posicion reducida</small>
+            </article>
+            <article class="summary-card violet">
+              <span>PTT</span>
+              <strong id="media-chip">--</strong>
+              <small>Senalizacion local</small>
+            </article>
+            <article class="summary-card green">
+              <span>Air</span>
+              <strong id="air-chip">--</strong>
+              <small id="air-detail">Simulado</small>
+            </article>
+            <article class="summary-card red">
+              <span>Firewall</span>
+              <strong id="security-chip">--</strong>
+              <small>Local only</small>
+            </article>
+          </div>
+
+          <div class="grid two">
+            <details class="panel" open>
+              <summary>Estado del nodo</summary>
+              <dl class="facts" id="node-status"></dl>
+            </details>
+            <details class="panel" open>
+              <summary>Telemetria Air</summary>
+              <dl class="facts" id="air-facts"></dl>
+            </details>
+          </div>
+
+          <details class="panel" open>
+            <summary>Transportes</summary>
+            <div class="transport-list" id="transport-list"></div>
+          </details>
+
+          <details class="panel">
+            <summary>Seguridad cibernetica</summary>
+            <dl class="facts" id="security-facts"></dl>
+            <div class="security-actions">
+              <button class="button danger" id="lockdown-on" type="button">Cerrar mision</button>
+              <button class="button green" id="lockdown-off" type="button">Modo normal</button>
+            </div>
+            <details class="compact-details">
+              <summary>Operadores locales</summary>
+              <div id="operator-list" class="item-list"></div>
+              <form class="message-row" id="passphrase-form">
+                <select name="username" aria-label="Operador">
+                  <option value="operator">operator</option>
+                  <option value="supervisor">supervisor</option>
+                  <option value="admin">admin</option>
+                </select>
+                <input name="passphrase" type="password" minlength="8" placeholder="Nueva clave local">
+                <button class="button secondary" type="submit">Cambiar</button>
+              </form>
+            </details>
+            <div id="security-audit" class="item-list"></div>
+          </details>
+        </section>
+
+        <section class="view" id="view-operations">
+          <div class="comms-grid">
+            <section class="panel comms-panel">
+              <div class="section-head">
+                <h3>Comunicaciones</h3>
+                <span class="badge ok">IP principal</span>
+              </div>
+              <div class="quick-actions">
+                <button class="action-tile cyan" id="open-chat" type="button"><span>Chat</span><strong>Iniciar</strong></button>
+                <button class="action-tile green" id="quick-text" type="button"><span>Texto</span><strong>Enviar</strong></button>
+                <button class="action-tile violet" id="quick-audio" type="button"><span>Audio</span><strong>PTT</strong></button>
+                <button class="action-tile amber" id="quick-video" type="button"><span>Video</span><strong>Sesion</strong></button>
+              </div>
+
+              <div class="ops-strip">
+                <span><strong id="chat-count">0</strong> mensajes</span>
+                <span><strong id="mission-count">0</strong> registros</span>
+                <span><strong id="media-count">0</strong> sesiones</span>
+              </div>
+
+              <form class="message-row" id="chat-form">
+                <select name="priority" aria-label="Prioridad">
+                  <option value="P2_OPERATIONAL">Operacional</option>
+                  <option value="P1_POSITION">Posicion</option>
+                  <option value="P0_EMERGENCY">Emergencia</option>
+                </select>
+                <input name="text" maxlength="500" placeholder="Mensaje a la mision..." autocomplete="off">
+                <button class="button primary" type="submit">Enviar</button>
+              </form>
+
+              <details class="compact-details" open>
+                <summary>Mensajes de la mision</summary>
+                <div class="filter-row">
+                  <button class="filter is-active" type="button" data-chat-kind="">Todos</button>
+                  <button class="filter" type="button" data-chat-kind="TEXT">Texto</button>
+                  <button class="filter" type="button" data-chat-kind="AUDIO_SIGNAL">Audio</button>
+                  <button class="filter" type="button" data-chat-kind="VIDEO_SIGNAL">Video</button>
+                </div>
+                <div id="chat-messages" class="chat-list"></div>
+              </details>
+            </section>
+
+            <section class="panel mission-panel">
+              <div class="section-head">
+                <h3>Mapa de mision</h3>
+                <button class="button secondary" id="browser-gps" type="button">Registrar GPS</button>
+              </div>
+              <div class="mission-map" id="mission-map">
+                <div class="map-grid"></div>
+                <div class="map-crosshair"></div>
+              </div>
+              <form class="map-form" id="mission-record-form">
+                <input name="label" maxlength="80" value="Registro mision">
+                <select name="type" aria-label="Tipo">
+                  <option value="MARKER">Marcador</option>
+                  <option value="OBSERVATION">Observacion</option>
+                  <option value="HAZARD">Riesgo</option>
+                  <option value="AIR">Air</option>
+                </select>
+                <input name="lat" type="number" step="0.00001" value="-34.6037">
+                <input name="lon" type="number" step="0.00001" value="-58.3816">
+                <button class="button green" type="submit">Guardar punto</button>
+              </form>
+              <div class="map-legend">
+                <span><i class="legend-dot marker"></i>Marcador</span>
+                <span><i class="legend-dot hazard"></i>Riesgo</span>
+                <span><i class="legend-dot gps"></i>GPS</span>
+                <span><i class="legend-dot air"></i>Air</span>
+              </div>
+            </section>
+          </div>
+
+          <div class="grid two">
+            <form class="panel form-panel" id="sos-form">
+              <h3>SOS LoRa</h3>
+              <label>Texto breve <input name="text" maxlength="48" value="SOS operador"></label>
+              <label>Latitud <input name="lat" type="number" step="0.00001" value="-34.6037"></label>
+              <label>Longitud <input name="lon" type="number" step="0.00001" value="-58.3816"></label>
+              <button class="button amber" type="submit">Enviar SOS</button>
+            </form>
+
+            <details class="panel" open>
+              <summary>Sesiones audio/video</summary>
+              <div id="media-sessions" class="item-list"></div>
+            </details>
+          </div>
+        </section>
+
+        <section class="view" id="view-air">
+          <div class="grid two">
+            <form class="panel form-panel" id="air-move-form">
+              <h3>Mover Air simulado</h3>
+              <label>Latitud <input name="lat" type="number" step="0.00001" value="-34.61000"></label>
+              <label>Longitud <input name="lon" type="number" step="0.00001" value="-58.39000"></label>
+              <label>Altura <input name="alt" type="number" step="1" value="45"></label>
+              <button class="button green" type="submit">Actualizar posicion</button>
+            </form>
+
+            <div class="panel command-stack">
+              <h3>Comandos rapidos</h3>
+              <button class="button secondary" id="air-rth" type="button">Return to home simulado</button>
+              <button class="button danger" id="air-forbidden" type="button">Probar comando prohibido</button>
+            </div>
+          </div>
+
+          <details class="panel" open>
+            <summary>Auditoria Air</summary>
+            <div id="air-audit" class="item-list"></div>
+          </details>
+        </section>
+
+        <section class="view" id="view-logs">
+          <div class="panel report-panel">
+            <div class="section-head">
+              <h3>Reporte de mision</h3>
+              <button class="button primary" id="export-report" type="button">Exportar JSON</button>
+            </div>
+            <pre class="report-preview" id="report-preview">Sin reporte exportado</pre>
+          </div>
+          <div class="grid two">
+            <details class="panel" open>
+              <summary>Eventos CoT</summary>
+              <div id="events" class="item-list"></div>
+            </details>
+            <details class="panel" open>
+              <summary>Outbox</summary>
+              <div id="outbox" class="item-list"></div>
+            </details>
+          </div>
+        </section>
+
+        <section class="toast" id="toast" aria-live="polite"></section>
+      </main>
+    </div>
+
+    <section class="login-screen" id="login-screen" aria-labelledby="login-title">
+      <form class="login-panel" id="login-form">
+        <div class="brand login-brand">
+          <div class="mark" aria-hidden="true"></div>
+          <div>
+            <h1 id="login-title">TRILYNK Command</h1>
+            <p>Acceso local de operador</p>
+          </div>
+        </div>
+        <label>Operador
+          <input name="username" autocomplete="username" value="operator">
+        </label>
+        <label>Clave local
+          <input name="passphrase" type="password" autocomplete="current-password">
+        </label>
+        <button class="button primary" type="submit">Iniciar sesion</button>
+        <p class="login-note">Sesion temporal local con proteccion CSRF para acciones operativas.</p>
+      </form>
+    </section>
+
+    <script src="/command/app.js" type="module"></script>
+  </body>
+</html>

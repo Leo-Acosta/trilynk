@@ -1,0 +1,17 @@
+{
+  "name": "@trilynk/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "TRILYNK Core local edge service",
+  "license": "MIT",
+  "scripts": {
+    "start": "node src/server.js",
+    "send:sample": "node src/sample-client.js",
+    "security:scan": "node tools/security-scan.js ..",
+    "test": "node --test --test-isolation=none"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

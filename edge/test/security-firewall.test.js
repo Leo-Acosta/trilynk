@@ -1,0 +1,108 @@
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { createApp } from "../src/http.js";
+import { LocalFirewall } from "../src/security-firewall.js";
+import { JsonlStore } from "../src/store.js";
+
+test("adds security headers to json responses", async (t) => {
+  const { baseUrl, close } = await startTestServer(t);
+  const response = await fetch(`${baseUrl}/health`);
+
+  assert.equal(response.headers.get("x-frame-options"), "DENY");
+  assert.match(response.headers.get("content-security-policy"), /default-src 'self'/);
+  assert.match(response.headers.get("permissions-policy"), /geolocation=\(self\)/);
+  await close();
+});
+
+test("exposes local firewall status", async (t) => {
+  const { baseUrl, close } = await startTestServer(t);
+  const response = await fetch(`${baseUrl}/v1/security/status`);
+  const body = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(body.firewall.mode, "LOCAL_ONLY");
+  assert.ok(body.firewall.allowedHosts.includes("127.0.0.1"));
+  await close();
+});
+
+test("blocks disallowed host header", async (t) => {
+  const { baseUrl, close } = await startTestServer(t);
+  const response = await rawHttpGet(new URL(`${baseUrl}/health`), {
+    Host: "evil.example"
+  });
+
+  assert.equal(response.statusCode, 403);
+  assert.equal(JSON.parse(response.body).error, "host_not_allowed");
+  await close();
+});
+
+test("blocks unsupported methods", async (t) => {
+  const { baseUrl, close } = await startTestServer(t);
+  const response = await fetch(`${baseUrl}/health`, { method: "PUT" });
+
+  assert.equal(response.status, 405);
+  assert.equal((await response.json()).error, "method_not_allowed");
+  await close();
+});
+
+test("rate limits noisy local clients", async (t) => {
+  const { baseUrl, close } = await startTestServer(t, {
+    firewall: new LocalFirewall({ maxRequestsPerMinute: 2 })
+  });
+
+  await fetch(`${baseUrl}/health`);
+  await fetch(`${baseUrl}/health`);
+  const limited = await fetch(`${baseUrl}/health`);
+
+  assert.equal(limited.status, 429);
+  assert.equal((await limited.json()).error, "rate_limited");
+  await close();
+});
+
+async function startTestServer(t, overrides = {}) {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "trilynk-security-"));
+  const store = new JsonlStore(dataDir);
+  await store.init();
+  const server = createApp({
+    store,
+    maxBodyBytes: 32 * 1024,
+    ...overrides
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  t.after(async () => {
+    await fs.rm(dataDir, { recursive: true, force: true });
+  });
+  return {
+    baseUrl,
+    close: () => new Promise((resolve) => server.close(resolve))
+  };
+}
+
+function rawHttpGet(url, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      hostname: url.hostname,
+      port: url.port,
+      path: url.pathname,
+      method: "GET",
+      headers
+    }, (res) => {
+      let body = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk) => {
+        body += chunk;
+      });
+      res.on("end", () => {
+        resolve({ statusCode: res.statusCode, body });
+      });
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
