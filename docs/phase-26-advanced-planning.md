@@ -1,6 +1,6 @@
 # GATE 26 - Planificacion avanzada sobre mapa real
 
-Estado: INICIADO
+Estado: COMPLETADO
 
 Base de recuperacion: commit `5861d9d` de GATE 25.
 
@@ -14,11 +14,21 @@ Base de recuperacion: commit `5861d9d` de GATE 25.
 - Recalculo inmediato de distancia y tiempo estimado.
 - Los cambios permanecen como borrador hasta pulsar `Guardar plan`.
 
-## Pendiente del GATE
+## Cierre del GATE
 
-- Reordenamiento de waypoints.
-- Edicion de nombre, rol y coordenadas del punto seleccionado.
-- Medicion interactiva de tramos.
-- Creacion y edicion tactil de zonas operativas y cobertura.
-- Matriz de validacion previa a CoT con advertencias accionables.
-- Auditoria granular de edicion y comparacion de revisiones.
+- Reordenamiento protegido de waypoints con limites de inicio y fin de lista.
+- Edicion de nombre, rol, latitud y longitud del punto seleccionado.
+- Medicion por tramos y distancia acumulada recalculada en cada cambio.
+- Creacion tactil de coberturas centradas en un waypoint, con radio y transporte.
+- Matriz previa a CoT: mapa, ruta minima, roles, cobertura, persistencia y estado CoT.
+- Bloqueo de validar o publicar cuando hay cambios locales sin guardar.
+- Backend reforzado con revision monotona, IDs unicos y roles START/END obligatorios.
+- Auditoria de backend ampliada con revision, puntos, coberturas, distancia y checks.
+
+## Validacion
+
+- Build: `gate-26-planning-2`.
+- `npm test`: 109/109 aprobadas.
+- `npm run security:scan`: aprobado.
+- PMTiles operativo en localhost durante la prueba funcional.
+- Escritorio, tableta y celular sin desbordamiento horizontal.

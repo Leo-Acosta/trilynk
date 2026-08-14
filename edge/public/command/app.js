@@ -5,9 +5,17 @@ import {
   normalizeHeading,
   shortestHeadingDelta
 } from "./compass-math.js";
-import { appendWaypoint, moveWaypoint, removeWaypoint } from "./plan-editing.js";
+import {
+  appendWaypoint,
+  moveWaypoint,
+  removeWaypoint,
+  reorderWaypoint,
+  routeSegments,
+  updateWaypoint,
+  upsertCoverageZone
+} from "./plan-editing.js";
 
-const CLIENT_BUILD = "gate-26-planning-1";
+const CLIENT_BUILD = "gate-26-planning-2";
 
 const endpoints = {
   session: "/v1/auth/session",
@@ -176,6 +184,10 @@ document.getElementById("plan-add-mode").addEventListener("click", togglePlanAdd
 document.getElementById("plan-add-gps").addEventListener("click", addPlanWaypointFromGps);
 document.getElementById("plan-move-selected").addEventListener("click", togglePlanMoveMode);
 document.getElementById("plan-remove-selected").addEventListener("click", removeSelectedPlanWaypoint);
+document.getElementById("plan-apply-selected").addEventListener("click", applySelectedPlanWaypoint);
+document.getElementById("plan-move-up").addEventListener("click", () => reorderSelectedPlanWaypoint("up"));
+document.getElementById("plan-move-down").addEventListener("click", () => reorderSelectedPlanWaypoint("down"));
+document.getElementById("plan-coverage-from-selected").addEventListener("click", createCoverageFromSelectedWaypoint);
 document.getElementById("plan-waypoint-list").addEventListener("click", selectPlanWaypointFromList);
 document.getElementById("plan-layer-route").addEventListener("change", (event) => planOfflineMap.setPlanLayerVisibility("route", event.target.checked));
 document.getElementById("plan-layer-points").addEventListener("change", (event) => planOfflineMap.setPlanLayerVisibility("points", event.target.checked));
@@ -742,6 +754,8 @@ function renderPlan() {
       <strong>${index + 1}</strong><span>${escapeHtml(point.label)}</span><small>${escapeHtml(point.role)}</small>
     </button>
   `).join(""));
+  renderPlanSegments(waypoints);
+  renderPlanValidation(plan);
   planOfflineMap.renderPlan(plan, { selectedWaypointId: selectedPlanWaypointId });
   updatePlanEditState();
 }
@@ -983,7 +997,52 @@ function selectPlanWaypointFromList(event) {
   if (point) {
     document.getElementById("plan-point-label").value = point.label ?? "Punto";
     document.getElementById("plan-point-role").value = point.role ?? "CHECKPOINT";
+    document.getElementById("plan-point-lat").value = Number(point.lat).toFixed(5);
+    document.getElementById("plan-point-lon").value = Number(point.lon).toFixed(5);
   }
+  renderPlan();
+}
+
+function applySelectedPlanWaypoint() {
+  if (!selectedPlanWaypointId) return toast("Seleccione primero un punto");
+  const result = updateWaypoint(activePlan(), selectedPlanWaypointId, {
+    label: document.getElementById("plan-point-label").value,
+    role: document.getElementById("plan-point-role").value,
+    lat: document.getElementById("plan-point-lat").value.replace(",", "."),
+    lon: document.getElementById("plan-point-lon").value.replace(",", ".")
+  });
+  if (!result.ok) return toast(`Datos rechazados: ${result.error}`);
+  acceptPlanDraft(result.plan);
+  toast("Punto actualizado en el borrador");
+}
+
+function reorderSelectedPlanWaypoint(direction) {
+  if (!selectedPlanWaypointId) return toast("Seleccione primero un punto");
+  const result = reorderWaypoint(activePlan(), selectedPlanWaypointId, direction);
+  if (!result.ok) return toast(result.error === "route_boundary" ? "El punto ya esta en el limite de la ruta" : "No se pudo reordenar");
+  acceptPlanDraft(result.plan);
+  toast("Orden de ruta actualizado");
+}
+
+function createCoverageFromSelectedWaypoint() {
+  const point = (activePlan().waypoints ?? []).find((candidate) => candidate.id === selectedPlanWaypointId);
+  if (!point) return toast("Seleccione el punto central de la cobertura");
+  const result = upsertCoverageZone(activePlan(), {
+    id: `coverage-${point.id}`,
+    label: document.getElementById("plan-coverage-label").value,
+    center: point,
+    radiusKm: document.getElementById("plan-coverage-radius").value,
+    transport: document.getElementById("plan-coverage-transport").value
+  });
+  if (!result.ok) return toast(`Cobertura rechazada: ${result.error}`);
+  acceptPlanDraft(result.plan);
+  toast("Cobertura creada sobre el punto seleccionado");
+}
+
+function acceptPlanDraft(plan) {
+  plan.metrics = calculatePlanMetrics(plan.waypoints ?? [], plan.metrics ?? {});
+  planDraft = plan;
+  planDraftDirty = true;
   renderPlan();
 }
 
@@ -1051,6 +1110,34 @@ function calculatePlanMetrics(points, previous) {
   };
 }
 
+function renderPlanSegments(points) {
+  const segments = routeSegments(points);
+  setHtml("plan-segment-list", segments.length
+    ? segments.map((segment) => `
+      <span><strong>${segment.index}</strong>${escapeHtml(segment.fromId)} &gt; ${escapeHtml(segment.toId)}<em>${segment.distanceKm.toFixed(2)} km / ${segment.cumulativeKm.toFixed(2)} km</em></span>
+    `).join("")
+    : "<span>Ruta sin tramos medibles</span>");
+}
+
+function renderPlanValidation(plan) {
+  const points = plan.waypoints ?? [];
+  const routeOk = points.length >= 2;
+  const rolesOk = points.some((point) => point.role === "START") && points.some((point) => point.role === "END");
+  const coverageOk = (plan.coverageZones ?? []).length > 0;
+  setValidationRow("plan-route-validation-row", "plan-route-validation", routeOk, routeOk ? `${points.length} PUNTOS` : "MIN. 2");
+  setValidationRow("plan-roles-validation-row", "plan-roles-validation", rolesOk, rolesOk ? "OK" : "REVISAR");
+  setValidationRow("plan-coverage-validation-row", "plan-coverage-validation", coverageOk, coverageOk ? `${plan.coverageZones.length} ACTIVA` : "SIN ZONA");
+  setValidationRow("plan-draft-validation-row", "plan-draft-validation", !planDraftDirty, planDraftDirty ? "SIN GUARDAR" : "PERSISTIDO");
+  setText("plan-cot-validation", plan.lastCotUid ? "PUBLICADO" : plan.status === "VALIDATED" ? "LISTO" : "NO ENVIADA");
+}
+
+function setValidationRow(rowId, valueId, ok, text) {
+  setText(valueId, text);
+  const row = document.getElementById(rowId);
+  row?.classList.toggle("ok", ok);
+  row?.classList.toggle("warn", !ok);
+}
+
 function haversineKm(left, right) {
   const radiusKm = 6371.0088;
   const toRad = (value) => Number(value) * Math.PI / 180;
@@ -1075,12 +1162,22 @@ function updatePlanEditState() {
   const button = document.getElementById("plan-add-mode");
   const moveButton = document.getElementById("plan-move-selected");
   const removeButton = document.getElementById("plan-remove-selected");
+  const applyButton = document.getElementById("plan-apply-selected");
+  const upButton = document.getElementById("plan-move-up");
+  const downButton = document.getElementById("plan-move-down");
+  const coverageButton = document.getElementById("plan-coverage-from-selected");
   button.classList.toggle("is-active", planAddMode);
   button.textContent = planAddMode ? "Cancelar punto" : "Agregar en mapa";
   moveButton.classList.toggle("is-active", planMoveMode);
   moveButton.textContent = planMoveMode ? "Cancelar mover" : "Mover seleccionado";
   moveButton.disabled = !selectedPlanWaypointId;
   removeButton.disabled = !selectedPlanWaypointId;
+  applyButton.disabled = !selectedPlanWaypointId;
+  coverageButton.disabled = !selectedPlanWaypointId;
+  const points = activePlan().waypoints ?? [];
+  const selectedIndex = points.findIndex((point) => point.id === selectedPlanWaypointId);
+  upButton.disabled = selectedIndex <= 0;
+  downButton.disabled = selectedIndex < 0 || selectedIndex >= points.length - 1;
   document.querySelector(".plan-map")?.classList.toggle("is-editing", planAddMode || planMoveMode);
 }
 
@@ -1133,12 +1230,20 @@ function setPlanMapHealth(ok, detail) {
 }
 
 async function validateMissionPlan() {
+  if (planDraftDirty) {
+    toast("Guarde el borrador antes de validar el plan");
+    return;
+  }
   const response = await postJson(endpoints.missionPlanValidate, {});
   toast(response.ok ? "Plan validado por backend" : `Plan invalido: ${(response.validation?.errors ?? []).join(", ")}`);
   await refresh();
 }
 
 async function publishMissionPlanCot() {
+  if (planDraftDirty) {
+    toast("Publicacion bloqueada: guarde y valide el borrador primero");
+    return;
+  }
   const response = await postJson(endpoints.missionPlanPublish, {});
   toast(response.ok ? `CoT publicado: ${response.uid}` : `Publicacion rechazada: ${response.error}`);
   await refresh();

@@ -30,14 +30,13 @@ Actualizado: 2026-08-14
 
 ## Siguiente trabajo
 
-GATE 26 - planificacion avanzada sobre mapa real:
+GATE 27 - sincronizacion offline-first y resolucion de conflictos:
 
-- edicion tactil de waypoints;
-- seleccion y movimiento controlado de puntos;
-- medicion de tramos y distancia acumulada;
-- zonas operativas editables;
-- validacion previa a publicacion CoT;
-- persistencia y auditoria de cada cambio.
+- cola durable de cambios locales;
+- revision base y deteccion de conflicto;
+- reintentos idempotentes;
+- reconciliacion visible para supervisor;
+- estado operativo sin conectividad central.
 
 Antes de continuar desde una sesion nueva, comprobar este archivo, `git status`,
 `git log -3 --oneline`, `edge/public/command/build.json` y las validaciones anteriores.
@@ -45,8 +44,9 @@ Antes de continuar desde una sesion nueva, comprobar este archivo, `git status`,
 ## Trabajo activo posterior al punto estable
 
 - Rama: `codex/gate-26-advanced-planning`.
-- Build: `gate-26-planning-1`.
-- GATE 26 iniciado desde el commit estable `5861d9d`.
-- Primer incremento: seleccionar, mover y quitar un waypoint concreto sobre el
-  mapa real, con ruta minima protegida y metricas recalculadas.
-- Validacion: 105/105 pruebas aprobadas y security scan aprobado.
+- Build: `gate-26-planning-2`.
+- GATE 26 completado desde el commit estable `5861d9d`.
+- PLAN permite seleccionar, editar, mover, reordenar y quitar waypoints; medir
+  tramos; crear coberturas; validar persistencia y preparar publicacion CoT.
+- Revision monotona y auditoria granular activas en backend.
+- Validacion: 109/109 pruebas aprobadas y security scan aprobado.

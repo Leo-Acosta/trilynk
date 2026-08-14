@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>TRILYNK Command</title>
     <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
-    <link rel="stylesheet" href="/command/styles.css?v=gate-26-planning-1">
+    <link rel="stylesheet" href="/command/styles.css?v=gate-26-planning-2">
   </head>
   <body>
     <div class="shell">
@@ -431,10 +431,27 @@
                   <option value="RALLY">Reunion</option>
                   <option value="END">Final</option>
                 </select>
+                <input id="plan-point-lat" inputmode="decimal" placeholder="Latitud" aria-label="Latitud del punto seleccionado">
+                <input id="plan-point-lon" inputmode="decimal" placeholder="Longitud" aria-label="Longitud del punto seleccionado">
+                <button class="button primary" id="plan-apply-selected" type="button" disabled>Aplicar datos</button>
+                <button class="tool-button" id="plan-move-up" type="button" title="Mover punto antes" disabled>&uarr;</button>
+                <button class="tool-button" id="plan-move-down" type="button" title="Mover punto despues" disabled>&darr;</button>
                 <button class="button secondary" id="plan-add-mode" type="button">Agregar en mapa</button>
                 <button class="button secondary" id="plan-add-gps" type="button">Usar GPS</button>
                 <button class="button secondary" id="plan-move-selected" type="button" disabled>Mover seleccionado</button>
                 <button class="button danger" id="plan-remove-selected" type="button" disabled>Quitar seleccionado</button>
+              </div>
+
+              <div class="plan-coverage-editor" aria-label="Editor de cobertura">
+                <strong>COBERTURA</strong>
+                <input id="plan-coverage-label" maxlength="80" value="Cobertura operativa" aria-label="Nombre de cobertura">
+                <input id="plan-coverage-radius" type="number" min="0.1" max="100" step="0.1" value="1" aria-label="Radio de cobertura en kilometros">
+                <select id="plan-coverage-transport" aria-label="Transporte de cobertura">
+                  <option value="HALOW_IP">HaLow / IP</option>
+                  <option value="LORA">LoRa</option>
+                  <option value="BACKHAUL">Backhaul</option>
+                </select>
+                <button class="button secondary" id="plan-coverage-from-selected" type="button" disabled>Crear en punto</button>
               </div>
 
               <div class="plan-actions">
@@ -466,6 +483,11 @@
               </section>
 
               <section class="panel compact-panel">
+                <h3>TRAMOS</h3>
+                <div class="plan-segment-list" id="plan-segment-list"><span>Sin medicion</span></div>
+              </section>
+
+              <section class="panel compact-panel">
                 <h3>CAPAS</h3>
                 <div class="layer-list">
                   <label><input type="checkbox" id="plan-layer-route" checked> Ruta <strong>LOCAL</strong></label>
@@ -479,9 +501,12 @@
               <section class="panel compact-panel validation-panel">
                 <h3>VALIDACION</h3>
                 <div class="validation-row" id="plan-map-validation-row"><span>Mapa disponible</span><strong id="plan-map-validation">VERIFICANDO</strong></div>
+                <div class="validation-row" id="plan-route-validation-row"><span>Ruta minima</span><strong id="plan-route-validation">--</strong></div>
+                <div class="validation-row" id="plan-roles-validation-row"><span>Inicio / final</span><strong id="plan-roles-validation">--</strong></div>
+                <div class="validation-row" id="plan-coverage-validation-row"><span>Cobertura</span><strong id="plan-coverage-validation">--</strong></div>
                 <div class="validation-row ok"><span>Relays verificados</span><strong id="plan-link-state">--</strong></div>
-                <div class="validation-row warn"><span>Ruta sin core central</span><strong>LOCAL</strong></div>
-                <div class="validation-row warn"><span>Publicacion CoT</span><strong>NO ENVIADA</strong></div>
+                <div class="validation-row" id="plan-draft-validation-row"><span>Persistencia</span><strong id="plan-draft-validation">--</strong></div>
+                <div class="validation-row warn"><span>Publicacion CoT</span><strong id="plan-cot-validation">NO ENVIADA</strong></div>
                 <div class="validation-row" id="plan-offline-validation-row"><span>Mapa offline</span><strong id="plan-offline-validation">VERIFICANDO</strong></div>
                 <div class="validation-row ok"><span>Estado</span><strong id="plan-validation-state">LISTO</strong></div>
               </section>
@@ -1311,6 +1336,6 @@
       </form>
     </section>
 
-    <script src="/command/app.js?v=gate-26-planning-1" type="module"></script>
+    <script src="/command/app.js?v=gate-26-planning-2" type="module"></script>
   </body>
 </html>

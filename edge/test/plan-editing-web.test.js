@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appendWaypoint, moveWaypoint, removeWaypoint } from "../public/command/plan-editing.js";
+import {
+  appendWaypoint,
+  moveWaypoint,
+  removeWaypoint,
+  reorderWaypoint,
+  routeSegments,
+  updateWaypoint,
+  upsertCoverageZone
+} from "../public/command/plan-editing.js";
 
 const plan = {
   status: "VALIDATED",
@@ -58,4 +66,45 @@ test("appends bounded unique waypoint with normalized coordinates", () => {
     lon: -58.38
   });
   assert.equal(appendWaypoint(plan, { id: "a", lat: 0, lon: 0 }).error, "duplicate_waypoint_id");
+});
+
+test("edits and reorders only the selected waypoint", () => {
+  const edited = updateWaypoint(plan, "b", { label: "Control Este", role: "RISK", lat: -34.61234 });
+  const reordered = reorderWaypoint(edited.plan, "b", "up");
+
+  assert.equal(edited.ok, true);
+  assert.equal(edited.plan.waypoints[1].label, "Control Este");
+  assert.equal(edited.plan.waypoints[1].lon, -58.39);
+  assert.deepEqual(reordered.plan.waypoints.map((point) => point.id), ["b", "a", "c"]);
+  assert.equal(reorderWaypoint(plan, "a", "up").error, "route_boundary");
+});
+
+test("creates bounded coverage centered on an operational point", () => {
+  const result = upsertCoverageZone(plan, {
+    id: "coverage-a",
+    label: "Cobertura Alfa",
+    center: plan.waypoints[0],
+    radiusKm: 1.25,
+    transport: "HALOW_IP"
+  });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.plan.coverageZones[0], {
+    id: "coverage-a",
+    label: "Cobertura Alfa",
+    center: { lat: -34.6, lon: -58.38 },
+    radiusKm: 1.25,
+    transport: "HALOW_IP"
+  });
+  assert.equal(upsertCoverageZone(plan, { id: "x", label: "X", center: { lat: 0, lon: 0 }, radiusKm: 0 }).error, "invalid_coverage_geometry");
+});
+
+test("reports route segment and cumulative measurements", () => {
+  const segments = routeSegments(plan.waypoints);
+
+  assert.equal(segments.length, 2);
+  assert.equal(segments[0].fromId, "a");
+  assert.equal(segments[1].toId, "c");
+  assert.ok(segments[0].distanceKm > 0);
+  assert.ok(segments[1].cumulativeKm > segments[0].cumulativeKm);
 });

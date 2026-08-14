@@ -6,7 +6,7 @@ import test from "node:test";
 import { LocalAuthService } from "../src/auth.js";
 import { createApp } from "../src/http.js";
 import { MissionConfigStore } from "../src/mission-config-store.js";
-import { MissionPlanStore, planToCot, routeDistanceKm } from "../src/mission-plan-store.js";
+import { MissionPlanStore, planToCot, routeDistanceKm, validatePlan } from "../src/mission-plan-store.js";
 import { SecurityAuditLog } from "../src/security-audit.js";
 import { SecurityControlState } from "../src/security-control.js";
 import { JsonlStore } from "../src/store.js";
@@ -24,6 +24,17 @@ test("plan domain creates valid CoT route event", () => {
   assert.match(result.cot, /<__route/);
 });
 
+test("plan validation requires unique waypoint ids and explicit route boundaries", () => {
+  const plan = new MissionPlanStore().get();
+  const duplicate = structuredClone(plan);
+  duplicate.waypoints[1].id = duplicate.waypoints[0].id;
+  const withoutEnd = structuredClone(plan);
+  withoutEnd.waypoints.at(-1).role = "CHECKPOINT";
+
+  assert.equal(validatePlan(duplicate).checks.waypointIds, false);
+  assert.equal(validatePlan(withoutEnd).checks.routeRoles, false);
+});
+
 test("plan derives route distance server-side instead of trusting client metrics", async () => {
   const store = new MissionPlanStore();
   const waypoints = [
@@ -32,6 +43,7 @@ test("plan derives route distance server-side instead of trusting client metrics
   ];
   const result = await store.update({ waypoints, metrics: { distanceKm: 9999, estimatedMinutes: 1 } });
 
+  assert.equal(result.plan.revision, 2);
   assert.equal(result.plan.metrics.distanceKm, routeDistanceKm(waypoints));
   assert.notEqual(result.plan.metrics.distanceKm, 9999);
   assert.ok(result.plan.metrics.estimatedMinutes > 1);
@@ -66,6 +78,7 @@ test("mission plan persists validates and publishes CoT", async (t) => {
   assert.equal(published.status, 202);
   assert.equal(restored.get().status, "PUBLISHED");
   assert.equal(restored.get().name, "RUTA SUR");
+  assert.equal(restored.get().revision, 2);
   assert.equal((await store.listEvents()).length, 1);
   assert.equal((await store.listOutbox()).length, 1);
   assert.equal(publishedBody.receipt.accepted, true);

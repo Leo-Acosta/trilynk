@@ -771,7 +771,10 @@ async function route({
       event: "mission_plan_updated",
       actor: auth.session.username,
       status: result.plan.status,
-      waypoints: result.plan.waypoints.length
+      revision: result.plan.revision,
+      waypoints: result.plan.waypoints.length,
+      coverageZones: result.plan.coverageZones.length,
+      distanceKm: result.plan.metrics.distanceKm
     });
     sendJson(res, 200, result);
     return;
@@ -784,6 +787,8 @@ async function route({
     securityAudit.record({
       event: result.ok ? "mission_plan_validated" : "mission_plan_validation_failed",
       actor: auth.session.username,
+      revision: result.plan.revision,
+      checks: result.validation.checks,
       errors: result.validation.errors
     });
     sendJson(res, result.ok ? 200 : 422, result);
@@ -815,6 +820,7 @@ async function route({
     securityAudit.record({
       event: "mission_plan_cot_published",
       actor: auth.session.username,
+      revision: updated.plan.revision,
       uid: cot.uid,
       duplicate: stored.duplicate
     });

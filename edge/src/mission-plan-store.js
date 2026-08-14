@@ -27,6 +27,7 @@ export class MissionPlanStore {
 
   async update(patch, { updatedBy = "system" } = {}) {
     const next = normalizePlan(deepMerge(this.plan, sanitizePatch(patch)));
+    next.revision = this.plan.revision + 1;
     next.status = "DRAFT";
     next.validation = validatePlan(next);
     next.updatedAt = nowIso();
@@ -75,6 +76,7 @@ export class MissionPlanStore {
 export function defaultMissionPlan() {
   return {
     version: 1,
+    revision: 1,
     id: "route-north",
     status: "DRAFT",
     name: "RUTA NORTE",
@@ -111,9 +113,13 @@ export function defaultMissionPlan() {
 }
 
 export function validatePlan(plan) {
+  const waypoints = Array.isArray(plan.waypoints) ? plan.waypoints : [];
+  const waypointIds = waypoints.map((point) => point.id);
   const checks = {
     identity: Boolean(plan.id && plan.name),
-    waypoints: Array.isArray(plan.waypoints) && plan.waypoints.length >= 2 && plan.waypoints.every(validWaypoint),
+    waypoints: waypoints.length >= 2 && waypoints.every(validWaypoint),
+    waypointIds: waypointIds.length === new Set(waypointIds).size,
+    routeRoles: waypoints.some((point) => point.role === "START") && waypoints.some((point) => point.role === "END"),
     coverage: Array.isArray(plan.coverageZones) && plan.coverageZones.every(validCoverage),
     metrics: Number.isFinite(plan.metrics.distanceKm) && plan.metrics.distanceKm > 0
   };
@@ -149,6 +155,7 @@ function normalizePlan(input) {
   const base = defaultMissionPlan();
   const merged = deepMerge(base, sanitizePatch(input));
   merged.status = STATUS.includes(merged.status) ? merged.status : "DRAFT";
+  merged.revision = Math.max(1, Number.parseInt(merged.revision ?? base.revision, 10) || 1);
   merged.id = String(merged.id ?? base.id).slice(0, 60);
   merged.name = String(merged.name ?? base.name).slice(0, 80);
   merged.description = String(merged.description ?? "").slice(0, 240);

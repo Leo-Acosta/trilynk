@@ -1454,11 +1454,43 @@ select {
 
 .plan-editor {
   display: grid;
-  grid-template-columns: minmax(150px, 1fr) 120px repeat(4, auto);
+  grid-template-columns: minmax(145px, 1fr) 105px 105px 105px auto auto auto;
   gap: 8px;
   align-items: center;
   margin-top: 8px;
 }
+
+.plan-coverage-editor {
+  display: grid;
+  grid-template-columns: auto minmax(140px, 1fr) 90px 120px auto;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.plan-coverage-editor > strong {
+  color: var(--lime);
+  font-size: 11px;
+}
+
+.plan-segment-list {
+  display: grid;
+  gap: 4px;
+}
+
+.plan-segment-list span {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+  min-height: 28px;
+  padding: 5px 7px;
+  border: 1px solid rgba(52, 67, 77, 0.76);
+  background: #0b1217;
+}
+
+.plan-segment-list strong { color: var(--cyan); }
+.plan-segment-list em { color: var(--muted); font-style: normal; font-size: 10px; }
 
 .plan-editor input,
 .plan-editor select,
@@ -4379,7 +4411,7 @@ select {
 
   .plan-map-panel {
     display: grid;
-    grid-template-rows: auto minmax(320px, 1fr) auto auto auto;
+    grid-template-rows: auto minmax(280px, 1fr) auto auto auto auto;
     min-width: 0;
     overflow: hidden;
   }
@@ -4410,7 +4442,12 @@ select {
   }
 
   .plan-editor {
-    grid-template-columns: minmax(130px, 1fr) 105px repeat(4, auto);
+    grid-template-columns: minmax(130px, 1fr) 96px 92px 92px auto auto auto;
+    gap: 6px;
+  }
+
+  .plan-coverage-editor {
+    grid-template-columns: auto minmax(120px, 1fr) 78px 105px auto;
     gap: 6px;
   }
 
@@ -4869,7 +4906,12 @@ select {
   }
 
   #view-plan .plan-editor {
-    grid-template-columns: minmax(160px, 1fr) 120px repeat(4, auto);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+
+  #view-plan .plan-coverage-editor {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -4917,6 +4959,7 @@ select {
 
   #view-plan .map-tools,
   #view-plan .plan-editor,
+  #view-plan .plan-coverage-editor,
   #view-plan .plan-actions,
   #view-plan .plan-side {
     grid-template-columns: 1fr;
