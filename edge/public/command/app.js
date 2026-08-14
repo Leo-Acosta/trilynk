@@ -5,8 +5,9 @@ import {
   normalizeHeading,
   shortestHeadingDelta
 } from "./compass-math.js";
+import { appendWaypoint, moveWaypoint, removeWaypoint } from "./plan-editing.js";
 
-const CLIENT_BUILD = "gate-plan-real-5";
+const CLIENT_BUILD = "gate-26-planning-1";
 
 const endpoints = {
   session: "/v1/auth/session",
@@ -68,6 +69,8 @@ let currentView = "overview";
 let planDraft = null;
 let planDraftDirty = false;
 let planAddMode = false;
+let planMoveMode = false;
+let selectedPlanWaypointId = null;
 let planMapSyncInFlight = null;
 const compassState = {
   heading: 0,
@@ -171,7 +174,9 @@ document.getElementById("plan-fit-route").addEventListener("click", () => {
 });
 document.getElementById("plan-add-mode").addEventListener("click", togglePlanAddMode);
 document.getElementById("plan-add-gps").addEventListener("click", addPlanWaypointFromGps);
-document.getElementById("plan-remove-last").addEventListener("click", removeLastPlanWaypoint);
+document.getElementById("plan-move-selected").addEventListener("click", togglePlanMoveMode);
+document.getElementById("plan-remove-selected").addEventListener("click", removeSelectedPlanWaypoint);
+document.getElementById("plan-waypoint-list").addEventListener("click", selectPlanWaypointFromList);
 document.getElementById("plan-layer-route").addEventListener("change", (event) => planOfflineMap.setPlanLayerVisibility("route", event.target.checked));
 document.getElementById("plan-layer-points").addEventListener("change", (event) => planOfflineMap.setPlanLayerVisibility("points", event.target.checked));
 document.getElementById("plan-layer-coverage").addEventListener("change", (event) => planOfflineMap.setPlanLayerVisibility("coverage", event.target.checked));
@@ -728,10 +733,17 @@ function renderPlan() {
     : plan.validation?.errors?.length
       ? `Pendiente: ${plan.validation.errors.join(", ")}`
       : "Plan persistente local. Validar antes de publicar CoT.");
+  if (selectedPlanWaypointId && !waypoints.some((point) => point.id === selectedPlanWaypointId)) {
+    selectedPlanWaypointId = null;
+    planMoveMode = false;
+  }
   setHtml("plan-waypoint-list", waypoints.map((point, index) => `
-    <div class="plan-list-item"><strong>${index + 1}</strong><span>${escapeHtml(point.label)}</span><small>${escapeHtml(point.role)}</small></div>
+    <button class="plan-list-item${point.id === selectedPlanWaypointId ? " is-selected" : ""}" type="button" data-plan-waypoint-id="${escapeHtml(point.id)}">
+      <strong>${index + 1}</strong><span>${escapeHtml(point.label)}</span><small>${escapeHtml(point.role)}</small>
+    </button>
   `).join(""));
-  planOfflineMap.renderPlan(plan);
+  planOfflineMap.renderPlan(plan, { selectedWaypointId: selectedPlanWaypointId });
+  updatePlanEditState();
 }
 
 function renderVoiceStatus() {
@@ -893,6 +905,7 @@ async function saveMissionPlan() {
     planDraftDirty = false;
     planDraft = null;
     planAddMode = false;
+    planMoveMode = false;
   }
   toast(response.ok ? "Plan persistido en backend" : `Plan no guardado: ${response.error}`);
   await refresh();
@@ -908,10 +921,15 @@ function togglePlanAddMode() {
     return;
   }
   planAddMode = !planAddMode;
+  if (planAddMode) planMoveMode = false;
   updatePlanEditState();
 }
 
 function addPlanWaypointFromMap(coordinate) {
+  if (planMoveMode) {
+    moveSelectedPlanWaypoint(coordinate);
+    return;
+  }
   if (!planAddMode) return;
   appendPlanWaypoint(coordinate);
   planAddMode = false;
@@ -933,45 +951,91 @@ function appendPlanWaypoint(coordinate) {
     toast("Coordenada rechazada");
     return;
   }
-  const current = structuredClone(activePlan());
+  const current = activePlan();
   const points = Array.isArray(current.waypoints) ? current.waypoints : [];
-  if (points.length >= 64) {
-    toast("Limite operativo: 64 puntos por ruta");
-    return;
-  }
   const role = document.getElementById("plan-point-role").value;
   const label = document.getElementById("plan-point-label").value.trim() || `Punto ${points.length + 1}`;
-  points.push({
+  const result = appendWaypoint(current, {
     id: `wp-${Date.now().toString(36)}`,
     label: label.slice(0, 80),
     role,
-    lat: Math.round(lat * 100000) / 100000,
-    lon: Math.round(lon * 100000) / 100000
+    lat,
+    lon
   });
-  current.waypoints = points;
-  current.metrics = calculatePlanMetrics(points, current.metrics ?? {});
-  current.status = "DRAFT";
-  planDraft = current;
-  planDraftDirty = true;
-  renderPlan();
-  toast(`Punto ${points.length} agregado. Guarde el plan para persistirlo.`);
-}
-
-function removeLastPlanWaypoint() {
-  const current = structuredClone(activePlan());
-  const points = Array.isArray(current.waypoints) ? current.waypoints : [];
-  if (!points.length) {
-    toast("No hay puntos para quitar");
+  if (!result.ok) {
+    toast(result.error === "waypoint_limit" ? "Limite operativo: 64 puntos por ruta" : "Punto rechazado");
     return;
   }
-  points.pop();
-  current.waypoints = points;
-  current.metrics = calculatePlanMetrics(points, current.metrics ?? {});
-  current.status = "DRAFT";
-  planDraft = current;
+  result.plan.metrics = calculatePlanMetrics(result.plan.waypoints, result.plan.metrics ?? {});
+  planDraft = result.plan;
   planDraftDirty = true;
+  selectedPlanWaypointId = result.plan.waypoints[result.index].id;
   renderPlan();
-  toast("Ultimo punto quitado del borrador");
+  toast(`Punto ${result.index + 1} agregado. Guarde el plan para persistirlo.`);
+}
+
+function selectPlanWaypointFromList(event) {
+  const item = event.target.closest("[data-plan-waypoint-id]");
+  if (!item) return;
+  selectedPlanWaypointId = item.dataset.planWaypointId;
+  planMoveMode = false;
+  const point = (activePlan().waypoints ?? []).find((candidate) => candidate.id === selectedPlanWaypointId);
+  if (point) {
+    document.getElementById("plan-point-label").value = point.label ?? "Punto";
+    document.getElementById("plan-point-role").value = point.role ?? "CHECKPOINT";
+  }
+  renderPlan();
+}
+
+function togglePlanMoveMode() {
+  if (!selectedPlanWaypointId) {
+    toast("Seleccione primero un punto de la lista");
+    return;
+  }
+  if (!planOfflineMap.isActive()) {
+    toast("Movimiento bloqueado: el mapa real no esta operativo");
+    return;
+  }
+  planMoveMode = !planMoveMode;
+  if (planMoveMode) planAddMode = false;
+  updatePlanEditState();
+}
+
+function moveSelectedPlanWaypoint(coordinate) {
+  const result = moveWaypoint(activePlan(), selectedPlanWaypointId, coordinate);
+  if (!result.ok) {
+    toast("No se pudo mover el punto seleccionado");
+    planMoveMode = false;
+    updatePlanEditState();
+    return;
+  }
+  result.plan.metrics = calculatePlanMetrics(result.plan.waypoints, result.plan.metrics ?? {});
+  planDraft = result.plan;
+  planDraftDirty = true;
+  planMoveMode = false;
+  renderPlan();
+  toast(`Punto ${result.index + 1} movido. Guarde el plan para persistirlo.`);
+}
+
+function removeSelectedPlanWaypoint() {
+  if (!selectedPlanWaypointId) {
+    toast("Seleccione primero el punto que desea quitar");
+    return;
+  }
+  const result = removeWaypoint(activePlan(), selectedPlanWaypointId);
+  if (!result.ok) {
+    toast(result.error === "minimum_route_waypoints"
+      ? "La ruta debe conservar al menos dos puntos"
+      : "No se pudo quitar el punto seleccionado");
+    return;
+  }
+  result.plan.metrics = calculatePlanMetrics(result.plan.waypoints, result.plan.metrics ?? {});
+  planDraft = result.plan;
+  planDraftDirty = true;
+  planMoveMode = false;
+  selectedPlanWaypointId = result.plan.waypoints[Math.min(result.index, result.plan.waypoints.length - 1)]?.id ?? null;
+  renderPlan();
+  toast("Punto seleccionado quitado del borrador");
 }
 
 function calculatePlanMetrics(points, previous) {
@@ -999,11 +1063,25 @@ function haversineKm(left, right) {
 }
 
 function updatePlanEditState() {
-  setText("plan-edit-state", planAddMode ? "TOQUE MAPA" : planDraftDirty ? "CAMBIOS SIN GUARDAR" : "EDICION OFF");
+  setText("plan-edit-state", planMoveMode
+    ? "TOQUE NUEVA POSICION"
+    : planAddMode
+      ? "TOQUE MAPA"
+      : planDraftDirty
+        ? "CAMBIOS SIN GUARDAR"
+        : selectedPlanWaypointId
+          ? "PUNTO SELECCIONADO"
+          : "EDICION OFF");
   const button = document.getElementById("plan-add-mode");
+  const moveButton = document.getElementById("plan-move-selected");
+  const removeButton = document.getElementById("plan-remove-selected");
   button.classList.toggle("is-active", planAddMode);
   button.textContent = planAddMode ? "Cancelar punto" : "Agregar en mapa";
-  document.querySelector(".plan-map")?.classList.toggle("is-editing", planAddMode);
+  moveButton.classList.toggle("is-active", planMoveMode);
+  moveButton.textContent = planMoveMode ? "Cancelar mover" : "Mover seleccionado";
+  moveButton.disabled = !selectedPlanWaypointId;
+  removeButton.disabled = !selectedPlanWaypointId;
+  document.querySelector(".plan-map")?.classList.toggle("is-editing", planAddMode || planMoveMode);
 }
 
 async function syncPlanOfflineMap() {
@@ -1036,7 +1114,7 @@ async function performPlanOfflineMapSync() {
   }
   fallback?.classList.remove("is-visible");
   setPlanMapHealth(true, "PMTILES OPERATIVO");
-  planOfflineMap.renderPlan(activePlan());
+  planOfflineMap.renderPlan(activePlan(), { selectedWaypointId: selectedPlanWaypointId });
   planOfflineMap.updateOperator(locationState.current);
   requestAnimationFrame(() => planOfflineMap.fitPlan(activePlan()));
   return true;
@@ -2179,7 +2257,7 @@ function createOfflineMapGuard({ containerId = "offline-map-layer", onMapClick =
       if (runtime) return runtime.load(...arguments);
       if (importFailure) return { ok: false, reason: importFailure };
       try {
-        const module = await import("./offline-map.js?v=gate-plan-real-5");
+        const module = await import("./offline-map.js?v=gate-26-planning-1");
         runtime = module.createOfflineMapRuntime({
           containerId,
           onEvent: auditMapEvent,
@@ -2208,8 +2286,8 @@ function createOfflineMapGuard({ containerId = "offline-map-layer", onMapClick =
     renderRecords(records) {
       runtime?.renderRecords(records);
     },
-    renderPlan(plan) {
-      runtime?.renderPlan(plan);
+    renderPlan(plan, options) {
+      runtime?.renderPlan(plan, options);
     },
     fitPlan(plan) {
       return runtime?.fitPlan(plan) ?? false;

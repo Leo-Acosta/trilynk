@@ -41,3 +41,12 @@ GATE 26 - planificacion avanzada sobre mapa real:
 
 Antes de continuar desde una sesion nueva, comprobar este archivo, `git status`,
 `git log -3 --oneline`, `edge/public/command/build.json` y las validaciones anteriores.
+
+## Trabajo activo posterior al punto estable
+
+- Rama: `codex/gate-26-advanced-planning`.
+- Build: `gate-26-planning-1`.
+- GATE 26 iniciado desde el commit estable `5861d9d`.
+- Primer incremento: seleccionar, mover y quitar un waypoint concreto sobre el
+  mapa real, con ruta minima protegida y metricas recalculadas.
+- Validacion: 105/105 pruebas aprobadas y security scan aprobado.

@@ -17,6 +17,7 @@ export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMap
   let resizeObserver = null;
   let pendingRecords = [];
   let pendingPlan = null;
+  let pendingPlanOptions = {};
 
   async function load(status) {
     const activeMap = status?.activeMap;
@@ -69,7 +70,7 @@ export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMap
           container.closest(".mission-map")?.classList.add("has-offline-map");
           syncViewState();
           renderRecords(pendingRecords);
-          renderPlan(pendingPlan);
+          renderPlan(pendingPlan, pendingPlanOptions);
           onEvent("offline_map_activated", { map: activeMap.name });
         });
         if (typeof onMapClick === "function") {
@@ -174,8 +175,9 @@ export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMap
     });
   }
 
-  function renderPlan(plan) {
+  function renderPlan(plan, options = {}) {
     pendingPlan = plan && typeof plan === "object" ? plan : null;
+    pendingPlanOptions = options && typeof options === "object" ? options : {};
     if (!map || !map.isStyleLoaded() || !pendingPlan) return;
     const waypoints = (pendingPlan.waypoints ?? []).filter(validCoordinate);
     const routeData = featureCollection(waypoints.length >= 2 ? [{
@@ -185,7 +187,12 @@ export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMap
     }] : []);
     const pointData = featureCollection(waypoints.map((point, index) => ({
       type: "Feature",
-      properties: { index: index + 1, label: point.label ?? `Punto ${index + 1}`, role: point.role ?? "CHECKPOINT" },
+      properties: {
+        index: index + 1,
+        label: point.label ?? `Punto ${index + 1}`,
+        role: point.role ?? "CHECKPOINT",
+        selected: point.id === pendingPlanOptions.selectedWaypointId
+      },
       geometry: { type: "Point", coordinates: [Number(point.lon), Number(point.lat)] }
     })));
     const coverageData = featureCollection((pendingPlan.coverageZones ?? [])
@@ -308,10 +315,10 @@ export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMap
         type: "circle",
         source: sourceId,
         paint: {
-          "circle-radius": 12,
+          "circle-radius": ["case", ["boolean", ["get", "selected"], false], 16, 12],
           "circle-color": ["match", ["get", "role"], "RISK", "#ff3b3b", "START", "#53e025", "END", "#ffad1f", "#071018"],
-          "circle-stroke-color": "#24cfff",
-          "circle-stroke-width": 3
+          "circle-stroke-color": ["case", ["boolean", ["get", "selected"], false], "#ffffff", "#24cfff"],
+          "circle-stroke-width": ["case", ["boolean", ["get", "selected"], false], 5, 3]
         }
       });
     }

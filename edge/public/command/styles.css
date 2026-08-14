@@ -1454,7 +1454,7 @@ select {
 
 .plan-editor {
   display: grid;
-  grid-template-columns: minmax(150px, 1fr) 130px auto auto auto;
+  grid-template-columns: minmax(150px, 1fr) 120px repeat(4, auto);
   gap: 8px;
   align-items: center;
   margin-top: 8px;
@@ -1470,6 +1470,24 @@ select {
   border-color: var(--cyan);
   background: rgba(36, 207, 255, 0.16);
   color: var(--cyan);
+}
+
+.plan-editor .button:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.plan-point-list .plan-list-item {
+  width: 100%;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.plan-point-list .plan-list-item.is-selected {
+  border-color: var(--cyan);
+  background: rgba(36, 207, 255, 0.12);
+  box-shadow: inset 3px 0 0 var(--cyan);
 }
 
 .layer-list label {
@@ -4392,7 +4410,7 @@ select {
   }
 
   .plan-editor {
-    grid-template-columns: minmax(130px, 1fr) 105px auto auto auto;
+    grid-template-columns: minmax(130px, 1fr) 105px repeat(4, auto);
     gap: 6px;
   }
 
@@ -4851,7 +4869,7 @@ select {
   }
 
   #view-plan .plan-editor {
-    grid-template-columns: minmax(160px, 1fr) 120px repeat(3, auto);
+    grid-template-columns: minmax(160px, 1fr) 120px repeat(4, auto);
   }
 }
 

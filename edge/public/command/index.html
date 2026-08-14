@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>TRILYNK Command</title>
     <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
-    <link rel="stylesheet" href="/command/styles.css?v=gate-plan-real-5">
+    <link rel="stylesheet" href="/command/styles.css?v=gate-26-planning-1">
   </head>
   <body>
     <div class="shell">
@@ -433,7 +433,8 @@
                 </select>
                 <button class="button secondary" id="plan-add-mode" type="button">Agregar en mapa</button>
                 <button class="button secondary" id="plan-add-gps" type="button">Usar GPS</button>
-                <button class="button danger" id="plan-remove-last" type="button">Quitar ultimo</button>
+                <button class="button secondary" id="plan-move-selected" type="button" disabled>Mover seleccionado</button>
+                <button class="button danger" id="plan-remove-selected" type="button" disabled>Quitar seleccionado</button>
               </div>
 
               <div class="plan-actions">
@@ -1310,6 +1311,6 @@
       </form>
     </section>
 
-    <script src="/command/app.js?v=gate-plan-real-5" type="module"></script>
+    <script src="/command/app.js?v=gate-26-planning-1" type="module"></script>
   </body>
 </html>
