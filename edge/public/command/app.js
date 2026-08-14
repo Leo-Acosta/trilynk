@@ -15,7 +15,7 @@ import {
   upsertCoverageZone
 } from "./plan-editing.js";
 
-const CLIENT_BUILD = "gate-28-tak-gateway-1";
+const CLIENT_BUILD = "gate-29-field-validation-1";
 
 const endpoints = {
   session: "/v1/auth/session",
@@ -57,7 +57,8 @@ const endpoints = {
   airAudit: "/v1/air/audit",
   events: "/v1/events",
   outbox: "/v1/outbox",
-  sync: "/v1/sync/status"
+  sync: "/v1/sync/status",
+  fieldValidation: "/v1/field-validation"
 };
 
 let autoRefresh = true;
@@ -143,6 +144,10 @@ document.getElementById("audit-export").addEventListener("click", exportAuditLog
 document.getElementById("system-health-refresh").addEventListener("click", refreshSystemHealth);
 document.getElementById("sync-run").addEventListener("click", runOfflineSync);
 document.getElementById("sync-entry-list").addEventListener("click", handleSyncEntryAction);
+document.getElementById("field-start").addEventListener("click", startFieldValidation);
+document.getElementById("field-automatic").addEventListener("click", runAutomaticFieldValidation);
+document.getElementById("field-complete").addEventListener("click", completeFieldValidation);
+document.getElementById("field-check-list").addEventListener("click", saveFieldCheck);
 document.getElementById("compass-activate").addEventListener("click", activateCompass);
 document.getElementById("compass-demo").addEventListener("click", enableCompassDemo);
 document.getElementById("compass-heading-input").addEventListener("input", updateCompassDemoHeading);
@@ -369,6 +374,88 @@ async function renderAll() {
   renderOfflineSync();
   renderOperationHistory();
   renderAuditConsole();
+  renderFieldValidation();
+}
+
+function renderFieldValidation() {
+  const campaign = state.fieldValidation?.campaign;
+  const summary = campaign?.summary ?? { pass: 0, pending: 10, fail: 0, blocked: 0, ready: false };
+  setText("field-campaign-status", humanizePolicyStep(campaign?.status ?? "NOT_STARTED"));
+  setText("field-pass", String(summary.pass ?? 0));
+  setText("field-pending", String(summary.pending ?? 0));
+  setText("field-fail", String(summary.fail ?? 0));
+  setText("field-blocked", String(summary.blocked ?? 0));
+  setText("field-readiness-note", summary.ready
+    ? "Todos los controles tienen evidencia. La campana puede cerrarse."
+    : `${summary.pass ?? 0}/${summary.total ?? 10} controles aprobados. No declarar despliegue validado.`);
+  const checks = campaign?.checks ?? [];
+  setHtml("field-check-list", checks.length ? checks.map((check) => `
+    <article class="field-check-row" data-field-check="${escapeHtml(check.id)}">
+      <div class="field-check-title">
+        <span class="badge ${check.status === "PASS" ? "ok" : check.status === "FAIL" ? "bad" : "warn"}">${escapeHtml(check.status)}</span>
+        <strong>${escapeHtml(check.label)}</strong>
+        <small>${escapeHtml(check.kind)}</small>
+      </div>
+      <select data-field-status aria-label="Estado ${escapeHtml(check.label)}">
+        ${["PENDING", "PASS", "FAIL", "BLOCKED"].map((status) => `<option value="${status}"${status === check.status ? " selected" : ""}>${status}</option>`).join("")}
+      </select>
+      <input data-field-note maxlength="500" value="${escapeHtml(check.note ?? "")}" placeholder="Evidencia, dispositivo, resultado y observacion">
+      <button class="button" type="button" data-field-save>Guardar</button>
+      <small class="field-check-meta">${escapeHtml(check.updatedAt ?? "Sin ejecutar")} / ${escapeHtml(check.updatedBy ?? "--")}</small>
+    </article>`).join("") : '<div class="item">Inicie una campana de validacion.</div>');
+  const gps = locationState.current;
+  setHtml("field-live-evidence", `
+    <span><small>Viewport</small><strong>${window.innerWidth} x ${window.innerHeight}</strong></span>
+    <span><small>Navegador</small><strong>${escapeHtml(navigator.userAgentData?.platform ?? navigator.platform ?? "--")}</strong></span>
+    <span><small>GPS</small><strong>${escapeHtml(locationState.mode)} / ${gps ? `${gps.lat.toFixed(5)}, ${gps.lon.toFixed(5)}` : "sin lectura"}</strong></span>
+    <span><small>Precision</small><strong>${gps?.accuracy ? `${Math.round(gps.accuracy)} m` : "--"}</strong></span>
+    <span><small>Brujula</small><strong>${escapeHtml(compassState.mode)} / ${formatHeading(compassState.heading)}</strong></span>
+    <span><small>Central</small><strong>${escapeHtml(state.sync?.mode ?? "LOCAL_ONLY")}</strong></span>`);
+}
+
+async function startFieldValidation() {
+  const response = await postJson("/v1/field-validation/start", {
+    deviceLabel: document.getElementById("field-device-label").value
+  });
+  toast(response.ok ? "Campana de campo iniciada" : `No se pudo iniciar: ${response.error}`);
+  await refresh();
+}
+
+async function runAutomaticFieldValidation() {
+  const response = await postJson("/v1/field-validation/automatic", {});
+  toast(response.ok ? "Checks automaticos completados" : `Checks rechazados: ${response.error}`);
+  await refresh();
+}
+
+async function saveFieldCheck(event) {
+  const button = event.target.closest("[data-field-save]");
+  if (!button) return;
+  const row = button.closest("[data-field-check]");
+  const id = row.dataset.fieldCheck;
+  const status = row.querySelector("[data-field-status]").value;
+  const note = row.querySelector("[data-field-note]").value;
+  const evidence = {
+    viewport: `${window.innerWidth}x${window.innerHeight}`,
+    platform: navigator.userAgentData?.platform ?? navigator.platform ?? "unknown",
+    gpsMode: locationState.mode,
+    gpsAccuracy: locationState.current?.accuracy ?? "none",
+    compassMode: compassState.mode,
+    syncMode: state.sync?.mode ?? "LOCAL_ONLY"
+  };
+  const response = await postJson(`/v1/field-validation/checks/${encodeURIComponent(id)}`, {
+    status,
+    note,
+    evidence,
+    source: "PHYSICAL"
+  }, { method: "PATCH" });
+  toast(response.ok ? "Evidencia registrada" : `Registro rechazado: ${response.error}`);
+  await refresh();
+}
+
+async function completeFieldValidation() {
+  const response = await postJson("/v1/field-validation/complete", {});
+  toast(response.ok ? "Validacion de campo cerrada" : `Campana incompleta: ${response.summary?.pass ?? 0}/${response.summary?.total ?? 10}`);
+  await refresh();
 }
 
 function renderSession() {
@@ -2805,6 +2892,7 @@ function showView(name) {
     operations: ["COMUNICACIONES", "Canales, mensajes, PTT y senalizacion multimedia."],
     air: ["CONTROL DE DRONES", "Telemetria y comandos de simulacion."],
     logs: ["EVENTOS", "Registro local y cola de salida."],
+    field: ["VALIDACION DE CAMPO", "Hardware, dispositivos, perdida de red, cola y central autorizado."],
     settings: ["CONFIGURACION DE MISION", "Datos, equipos, mapa, redes y seguridad."],
     plan: ["PLANIFICACION DE CAMPO", "Ruta, cobertura, validacion y publicacion CoT."],
     video: ["VIDEO EN VIVO", "Fuente demo rotulada, enlace, controles y grabacion local."],

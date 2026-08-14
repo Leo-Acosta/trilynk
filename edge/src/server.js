@@ -12,6 +12,7 @@ import { PersistentMissionStore } from "./mission-store.js";
 import { JsonlStore } from "./store.js";
 import { createTakGatewayTransport } from "./tak-gateway-transport.js";
 import { OfflineSyncService } from "./offline-sync.js";
+import { FieldValidationStore } from "./field-validation-store.js";
 
 const store = new JsonlStore(config.dataDir);
 await store.init();
@@ -52,6 +53,10 @@ const airSimulator = new AirSimulator({
 await airSimulator.init();
 const syncTransport = await createTakGatewayTransport(config.takGateway);
 const syncService = new OfflineSyncService({ store, transport: syncTransport });
+const fieldValidationStore = new FieldValidationStore({
+  filePath: `${config.dataDir}/validation/field-validation.json`
+});
+await fieldValidationStore.init();
 syncService.startScheduler({
   intervalMs: config.takGateway.syncIntervalMs,
   onRun: (result) => securityAudit.record({
@@ -76,6 +81,7 @@ const server = createApp({
   mediaStore,
   airSimulator,
   syncService,
+  fieldValidationStore,
   authRequired: true
 });
 

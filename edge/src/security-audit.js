@@ -71,7 +71,8 @@ export class SecurityAuditLog {
   }
 
   verifyChain() {
-    let previousHash = "GENESIS";
+    const anchorHash = this.entries[0]?.previousHash ?? "GENESIS";
+    let previousHash = anchorHash;
     for (const entry of this.entries) {
       if (entry.previousHash !== previousHash) {
         return { ok: false, entryId: entry.id, reason: "previous_hash_mismatch" };
@@ -81,7 +82,7 @@ export class SecurityAuditLog {
       }
       previousHash = entry.hash;
     }
-    return { ok: true, entries: this.entries.length, lastHash: previousHash };
+    return { ok: true, entries: this.entries.length, anchorHash, lastHash: previousHash };
   }
 
   load() {

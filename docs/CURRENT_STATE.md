@@ -75,3 +75,19 @@ Antes de continuar desde una sesion nueva, comprobar este archivo, `git status`,
 - No se contacto un central externo; la prueba integrada requiere endpoint y certificados autorizados.
 - Validacion: 120/120 pruebas aprobadas y security scan aprobado.
 - Siguiente: GATE 29, validacion de hardware y enlace de campo.
+
+## GATE 29 - validacion de hardware y enlace de campo
+
+- Rama: `codex/gate-29-field-validation`.
+- Build: `gate-29-field-validation-1`.
+- Campana persistente con controles automaticos, fisicos y externos separados.
+- Checks automaticos: API local, PMTiles offline, cadena hash y cola durable.
+- Evidencia obligatoria para GPS, brujula, tablet, celular, perdida de red,
+  recuperacion de cola y central TAK autorizado.
+- Cierre bloqueado hasta que los 10 controles esten aprobados.
+- Cada inicio, resultado, rechazo y cierre queda en auditoria encadenada.
+- La proteccion CSRF ahora cubre POST, PATCH y DELETE autenticados.
+- Validacion de software: 125/125 pruebas aprobadas y security scan aprobado.
+- Pendiente de campo: ejecutar la campana con tablet/celular fisicos y un central
+  TAK autorizado; el proyecto no declara esas pruebas completadas.
+- Siguiente: GATE 30, resiliencia, release y despliegue controlado.

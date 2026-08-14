@@ -31,6 +31,7 @@
           <button class="nav-button" type="button" data-view="air"><span class="nav-icon">AIR</span><span>DRONES</span></button>
           <button class="nav-button" type="button" data-view="modules"><span class="nav-icon">MOD</span><span>MODULOS</span></button>
           <button class="nav-button" type="button" data-view="logs"><span class="nav-icon">EVT</span><span>EVENTOS</span></button>
+          <button class="nav-button" type="button" data-view="field"><span class="nav-icon">FLD</span><span>CAMPO</span></button>
           <button class="nav-button nav-sos" type="button" data-view="sos"><span class="nav-icon">SOS</span><span>SOS</span></button>
         </nav>
         <div class="sidebar-footer">
@@ -1192,6 +1193,49 @@
           </div>
         </section>
 
+        <section class="view" id="view-field">
+          <div class="field-validation-layout">
+            <section class="panel field-validation-main">
+              <div class="section-head">
+                <div>
+                  <h3>VALIDACION DE CAMPO</h3>
+                  <p>Campana trazable. Las pruebas fisicas nunca se aprueban automaticamente.</p>
+                </div>
+                <span class="map-mode" id="field-campaign-status">NO INICIADA</span>
+              </div>
+              <div class="field-toolbar">
+                <label>Equipo / despliegue
+                  <input id="field-device-label" maxlength="80" placeholder="Tablet Alfa / salida 01">
+                </label>
+                <button class="button primary" id="field-start" type="button">Iniciar campana</button>
+                <button class="button" id="field-automatic" type="button">Checks automaticos</button>
+                <button class="button success" id="field-complete" type="button">Cerrar validacion</button>
+              </div>
+              <div class="field-check-list" id="field-check-list"></div>
+            </section>
+            <aside class="field-validation-side">
+              <section class="panel compact-panel">
+                <h3>READINESS</h3>
+                <div class="field-summary-grid">
+                  <span><small>Aprobados</small><strong id="field-pass">0</strong></span>
+                  <span><small>Pendientes</small><strong id="field-pending">10</strong></span>
+                  <span><small>Fallidos</small><strong id="field-fail">0</strong></span>
+                  <span><small>Bloqueados</small><strong id="field-blocked">0</strong></span>
+                </div>
+                <div class="sync-notice" id="field-readiness-note">Inicie una campana antes del despliegue.</div>
+              </section>
+              <section class="panel compact-panel">
+                <h3>EVIDENCIA LOCAL</h3>
+                <div class="field-evidence" id="field-live-evidence"></div>
+              </section>
+              <section class="panel compact-panel warning-panel">
+                <h3>LIMITES HONESTOS</h3>
+                <p>GPS, brujula, tablet, celular, corte de red y central TAK requieren prueba fisica o externa. La consola conserva responsable, fecha, nota y evidencia.</p>
+              </section>
+            </aside>
+          </div>
+        </section>
+
         <section class="view" id="view-logs">
           <div class="panel sync-console-panel">
             <div class="section-head">
@@ -1366,6 +1410,6 @@
       </form>
     </section>
 
-    <script src="/command/app.js?v=gate-28-tak-gateway-1" type="module"></script>
+    <script src="/command/app.js?v=gate-29-field-validation-1" type="module"></script>
   </body>
 </html>

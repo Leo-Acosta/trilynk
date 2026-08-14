@@ -20,6 +20,7 @@ import { LocalFirewall, securityHeaders } from "./security-firewall.js";
 import { expiredSessionCookie, LocalAuthService, permissionsFor, sessionCookie } from "./auth.js";
 import { SecurityControlState } from "./security-control.js";
 import { OfflineSyncService } from "./offline-sync.js";
+import { FieldValidationStore } from "./field-validation-store.js";
 
 const DEFAULT_OPERATION_EXPORT_RETENTION = {
   maxPackages: 12,
@@ -47,7 +48,8 @@ export function createApp({
   operationExportRetention = DEFAULT_OPERATION_EXPORT_RETENTION,
   mapsDir = `${process.cwd()}/data/maps`,
   syncService = null,
-  syncTransport = null
+  syncTransport = null,
+  fieldValidationStore = new FieldValidationStore()
 }) {
   const offlineSync = syncService ?? new OfflineSyncService({ store, transport: syncTransport });
   return http.createServer(async (req, res) => {
@@ -73,7 +75,8 @@ export function createApp({
         operationExportDir,
         operationExportRetention,
         mapsDir,
-        offlineSync
+        offlineSync,
+        fieldValidationStore
       });
     } catch (error) {
       sendJson(res, 500, { error: "internal_error", detail: error.message });
@@ -102,7 +105,8 @@ async function route({
   operationExportDir,
   operationExportRetention,
   mapsDir,
-  offlineSync
+  offlineSync,
+  fieldValidationStore
 }) {
   const retentionPolicy = normalizeRetentionPolicy(operationExportRetention);
   const url = new URL(req.url ?? "/", "http://localhost");
@@ -227,6 +231,66 @@ async function route({
       sync: await offlineSync.status()
     });
     sendJson(res, 200, payload);
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/v1/field-validation") {
+    const permission = requirePermission(authService, auth.session, "security:view");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    sendJson(res, 200, { campaign: fieldValidationStore.get() });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/field-validation/start") {
+    const permission = requirePermission(authService, auth.session, "mission:configure");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const body = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
+    const campaign = await fieldValidationStore.start({ actor: auth.session.username, deviceLabel: body.deviceLabel });
+    securityAudit.record({ event: "field_validation_started", actor: auth.session.username, campaignId: campaign.id });
+    sendJson(res, 201, { ok: true, campaign });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/field-validation/automatic") {
+    const permission = requirePermission(authService, auth.session, "mission:configure");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    if (fieldValidationStore.get().status === "NOT_STARTED") {
+      await fieldValidationStore.start({ actor: auth.session.username, deviceLabel: "consola-local" });
+    }
+    const maps = await buildMapsStatus(mapsDir);
+    const sync = await offlineSync.status();
+    const automaticChecks = [
+      ["local-api", "PASS", "API local operativa", { nodeId, externalConnections: false }],
+      ["offline-map", maps.offlineReady ? "PASS" : "FAIL", maps.offlineReady ? "PMTiles local disponible" : "Mapa offline no disponible", { map: maps.activeMap?.name ?? "none", renderer: maps.renderer }],
+      ["audit-chain", securityAudit.verifyChain().ok ? "PASS" : "FAIL", "Verificacion de cadena hash ejecutada", securityAudit.verifyChain()],
+      ["outbox-readable", sync.summary ? "PASS" : "FAIL", "Cola durable consultada", sync.summary ?? {}]
+    ];
+    for (const [id, status, note, evidence] of automaticChecks) {
+      await fieldValidationStore.recordCheck(id, { status, note, evidence, source: "AUTOMATED" }, auth.session.username);
+    }
+    const campaign = fieldValidationStore.get();
+    securityAudit.record({ event: "field_validation_automatic_completed", actor: auth.session.username, campaignId: campaign.id, summary: campaign.summary });
+    sendJson(res, 200, { ok: true, campaign });
+    return;
+  }
+
+  const fieldCheckMatch = url.pathname.match(/^\/v1\/field-validation\/checks\/([^/]+)$/);
+  if (req.method === "PATCH" && fieldCheckMatch) {
+    const permission = requirePermission(authService, auth.session, "mission:configure");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const body = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
+    const result = await fieldValidationStore.recordCheck(decodeURIComponent(fieldCheckMatch[1]), body, auth.session.username);
+    securityAudit.record({ event: result.ok ? "field_validation_check_recorded" : "field_validation_check_rejected", actor: auth.session.username, checkId: fieldCheckMatch[1], status: body.status, reason: result.error });
+    sendJson(res, result.ok ? 200 : 422, result);
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/field-validation/complete") {
+    const permission = requirePermission(authService, auth.session, "mission:configure");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const result = await fieldValidationStore.complete(auth.session.username);
+    securityAudit.record({ event: result.ok ? "field_validation_completed" : "field_validation_completion_rejected", actor: auth.session.username, reason: result.error, summary: result.summary ?? result.campaign?.summary });
+    sendJson(res, result.ok ? 200 : 422, result);
     return;
   }
 
@@ -1112,7 +1176,7 @@ function authenticateRequest({ req, url, authRequired, authService, securityAudi
     securityAudit.record({ event: "auth_blocked", reason: auth.error, path: url.pathname });
     return auth;
   }
-  if (req.method === "POST" && !authService.verifyCsrf(req, auth.session)) {
+  if (["POST", "PATCH", "DELETE"].includes(req.method) && !authService.verifyCsrf(req, auth.session)) {
     securityAudit.record({
       event: "csrf_blocked",
       username: auth.session.username,

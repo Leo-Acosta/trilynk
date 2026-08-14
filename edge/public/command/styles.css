@@ -1188,6 +1188,119 @@ select {
   .sync-entry > span { grid-column: 1 / -1; }
 }
 
+.field-validation-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 0.32fr);
+  gap: 12px;
+  min-height: 0;
+}
+
+.field-validation-side {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.field-toolbar {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) repeat(3, auto);
+  gap: 8px;
+  align-items: end;
+  margin-bottom: 12px;
+}
+
+.field-toolbar label {
+  display: grid;
+  gap: 4px;
+}
+
+.field-check-list {
+  display: grid;
+  gap: 6px;
+}
+
+.field-check-row {
+  display: grid;
+  grid-template-columns: minmax(240px, 0.8fr) 120px minmax(220px, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  border: 1px solid var(--line);
+  padding: 8px;
+  background: rgba(3, 12, 18, 0.72);
+}
+
+.field-check-title {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.field-check-title strong,
+.field-check-title small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.field-check-meta {
+  grid-column: 1 / -1;
+  color: var(--muted);
+}
+
+.field-summary-grid,
+.field-evidence {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.field-summary-grid span,
+.field-evidence span {
+  display: grid;
+  gap: 3px;
+  border: 1px solid var(--line);
+  padding: 8px;
+  min-width: 0;
+}
+
+.field-evidence strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 1180px) {
+  .field-validation-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .field-validation-side {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .field-check-row {
+    grid-template-columns: minmax(220px, 1fr) 110px minmax(180px, 1fr) auto;
+  }
+}
+
+@media (max-width: 760px) {
+  .field-toolbar,
+  .field-check-row,
+  .field-validation-side {
+    grid-template-columns: 1fr;
+  }
+
+  .field-check-title {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .field-check-title small {
+    grid-column: 2;
+  }
+}
+
 .audit-integrity-grid {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
