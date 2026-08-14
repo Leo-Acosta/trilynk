@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>TRILYNK Command</title>
     <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
-    <link rel="stylesheet" href="/command/styles.css?v=gate-27-offline-sync-1">
+    <link rel="stylesheet" href="/command/styles.css?v=gate-28-tak-gateway-1">
   </head>
   <body>
     <div class="shell">
@@ -1213,6 +1213,13 @@
               <span><small>Listos ahora</small><strong id="sync-due">--</strong></span>
             </div>
             <div class="sync-notice" id="sync-notice">Operando localmente. Ningun dato depende de la conexion central.</div>
+            <div class="sync-link-status" aria-label="Estado del gateway TAK">
+              <span><small>Destino</small><strong id="sync-target">NO CONFIGURADO</strong></span>
+              <span><small>TLS</small><strong id="sync-tls">--</strong></span>
+              <span><small>mTLS</small><strong id="sync-mtls">--</strong></span>
+              <span><small>Certificado</small><strong id="sync-cert">--</strong></span>
+              <span><small>Auto / ultimo</small><strong id="sync-last-attempt">--</strong></span>
+            </div>
             <div class="sync-entry-list" id="sync-entry-list"></div>
           </div>
           <div class="panel operation-export-panel">
@@ -1359,6 +1366,6 @@
       </form>
     </section>
 
-    <script src="/command/app.js?v=gate-27-offline-sync-1" type="module"></script>
+    <script src="/command/app.js?v=gate-28-tak-gateway-1" type="module"></script>
   </body>
 </html>

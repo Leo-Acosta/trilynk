@@ -10,6 +10,8 @@ import { MissionConfigStore } from "./mission-config-store.js";
 import { MissionPlanStore } from "./mission-plan-store.js";
 import { PersistentMissionStore } from "./mission-store.js";
 import { JsonlStore } from "./store.js";
+import { createTakGatewayTransport } from "./tak-gateway-transport.js";
+import { OfflineSyncService } from "./offline-sync.js";
 
 const store = new JsonlStore(config.dataDir);
 await store.init();
@@ -48,6 +50,17 @@ const airSimulator = new AirSimulator({
   filePath: `${config.dataDir}/operations/air-state.json`
 });
 await airSimulator.init();
+const syncTransport = await createTakGatewayTransport(config.takGateway);
+const syncService = new OfflineSyncService({ store, transport: syncTransport });
+syncService.startScheduler({
+  intervalMs: config.takGateway.syncIntervalMs,
+  onRun: (result) => securityAudit.record({
+    event: result.ok ? "tak_auto_sync_completed" : "tak_auto_sync_unavailable",
+    actor: "system:auto-sync",
+    processed: result.processed ?? 0,
+    reason: result.error
+  })
+});
 
 const server = createApp({
   store,
@@ -62,6 +75,7 @@ const server = createApp({
   missionStore,
   mediaStore,
   airSimulator,
+  syncService,
   authRequired: true
 });
 

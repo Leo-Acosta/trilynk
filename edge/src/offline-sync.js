@@ -8,16 +8,39 @@ export class OfflineSyncService {
     this.now = now;
     this.maxAttempts = maxAttempts;
     this.inFlight = null;
+    this.scheduler = null;
   }
 
   async status() {
+    const transport = this.transport?.status ? await this.transport.status() : null;
+    const centralReady = Boolean(this.transport) && (this.transport.isReady?.() ?? true);
     return {
-      mode: this.transport ? "CENTRAL_CONFIGURED" : "LOCAL_ONLY",
+      mode: !this.transport ? "LOCAL_ONLY" : centralReady ? "CENTRAL_READY" : "CENTRAL_NOT_READY",
       centralConfigured: Boolean(this.transport),
+      centralReady,
+      schedulerActive: Boolean(this.scheduler),
+      transport,
       inFlight: Boolean(this.inFlight),
       summary: await this.store.outboxSummary(this.now()),
       generatedAt: this.now().toISOString()
     };
+  }
+
+  startScheduler({ intervalMs = 15_000, actor = "system:auto-sync", onRun = null } = {}) {
+    if (this.scheduler || !this.transport || !(this.transport.isReady?.() ?? true)) return false;
+    const delay = Math.max(1_000, Math.min(300_000, Number(intervalMs) || 15_000));
+    this.scheduler = setInterval(() => {
+      this.run({ actor }).then((result) => onRun?.(result)).catch(() => {});
+    }, delay);
+    this.scheduler.unref?.();
+    return true;
+  }
+
+  stopScheduler() {
+    if (!this.scheduler) return false;
+    clearInterval(this.scheduler);
+    this.scheduler = null;
+    return true;
   }
 
   async run({ actor = "system", limit = 20 } = {}) {
@@ -32,6 +55,7 @@ export class OfflineSyncService {
 
   async performRun({ actor, limit }) {
     if (!this.transport) return { ok: false, error: "central_not_configured", ...(await this.status()) };
+    if (!(this.transport.isReady?.() ?? true)) return { ok: false, error: "central_not_ready", ...(await this.status()) };
     const now = this.now();
     const candidates = (await this.store.listOutbox())
       .filter((entry) => ["PENDING", "RETRY"].includes(entry.status))

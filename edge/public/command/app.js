@@ -15,7 +15,7 @@ import {
   upsertCoverageZone
 } from "./plan-editing.js";
 
-const CLIENT_BUILD = "gate-27-offline-sync-1";
+const CLIENT_BUILD = "gate-28-tak-gateway-1";
 
 const endpoints = {
   session: "/v1/auth/session",
@@ -1755,6 +1755,8 @@ function renderEvents() {
 function renderOfflineSync() {
   const sync = state.sync ?? {};
   const counts = sync.summary?.counts ?? {};
+  const transport = sync.transport ?? {};
+  const certificate = transport.clientCertificate ?? {};
   setText("sync-mode", sync.mode ?? "LOCAL_ONLY");
   setText("sync-pending", String(counts.PENDING ?? 0));
   setText("sync-retry", String(counts.RETRY ?? 0));
@@ -1762,9 +1764,18 @@ function renderOfflineSync() {
   setText("sync-conflicts", String(counts.CONFLICT ?? 0));
   setText("sync-failed", String((counts.FAILED ?? 0) + (counts.BLOCKED ?? 0)));
   setText("sync-due", String(sync.summary?.due ?? 0));
-  setText("sync-notice", sync.centralConfigured
-    ? "Central configurado. Los envios usan clave idempotente y confirmacion explicita."
-    : "Operacion LOCAL ONLY: la cola queda persistida y no se pierde al reiniciar. Configure un central antes de transmitir.");
+  setText("sync-target", transport.target ?? "NO CONFIGURADO");
+  setText("sync-tls", transport.tls ?? "--");
+  setText("sync-mtls", transport.mutualTls ? "ACTIVO" : "--");
+  setText("sync-cert", certificate.validNow ? `VALIDO / ${formatTimestamp(certificate.validTo)}` : sync.centralConfigured ? "NO VALIDO" : "--");
+  setText("sync-last-attempt", transport.lastAttempt
+    ? `${sync.schedulerActive ? "AUTO" : "MANUAL"} / ${transport.lastAttempt.ok ? "OK" : "FALLO"} / ${formatTimestamp(transport.lastAttempt.at)}`
+    : sync.schedulerActive ? "AUTO / EN ESPERA" : "--");
+  setText("sync-notice", !sync.centralConfigured
+    ? "Operacion LOCAL ONLY: la cola queda persistida y no se pierde al reiniciar. Configure un central antes de transmitir."
+    : !sync.centralReady
+      ? `Gateway configurado pero NO LISTO: ${transport.configurationError ?? "certificado fuera de vigencia"}. La cola no se transmite.`
+      : "Gateway TAK listo: TLS 1.3 + mTLS y recibos idempotentes obligatorios.");
   const entries = sync.entries ?? [];
   setHtml("sync-entry-list", entries.length ? entries.map((entry) => {
     const retryable = ["FAILED", "RETRY"].includes(entry.status) || (entry.status === "BLOCKED" && entry.payloadStored);
@@ -1784,6 +1795,8 @@ async function runOfflineSync() {
     ? `Sincronizacion completada: ${response.processed ?? 0} elementos`
     : response.error === "central_not_configured"
       ? "Central no configurado. La cola local permanece protegida."
+      : response.error === "central_not_ready"
+        ? "Gateway central no listo. Revise certificados y configuracion; la cola permanece protegida."
       : `Sincronizacion no disponible: ${response.error ?? "error"}`);
   await refresh();
 }

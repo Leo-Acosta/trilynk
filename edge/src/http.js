@@ -619,9 +619,11 @@ async function route({
       event: result.ok ? "offline_sync_completed" : "offline_sync_unavailable",
       actor: auth.session.username,
       processed: result.processed ?? 0,
-      reason: result.error
+      reason: result.error,
+      delivered: result.results?.filter((item) => item.entry?.status === "DELIVERED").length ?? 0,
+      conflicts: result.results?.filter((item) => item.entry?.status === "CONFLICT").length ?? 0
     });
-    sendJson(res, result.ok ? 200 : 503, result);
+    sendJson(res, result.ok ? 200 : 503, publicSyncRun(result));
     return;
   }
 
@@ -1442,6 +1444,16 @@ function publicOutboxEntry(entry) {
   };
 }
 
+function publicSyncRun(result) {
+  return {
+    ...result,
+    results: result.results?.map((item) => ({
+      ...item,
+      entry: item.entry ? publicOutboxEntry(item.entry) : undefined
+    }))
+  };
+}
+
 function resolveOperationExportFile({ operationExportDir, packageName, wantsManifest }) {
   if (!/^trilynk-operation-\d+\.json$/.test(packageName)) {
     return { ok: false, statusCode: 400, error: "invalid_export_package_name" };
@@ -1479,6 +1491,7 @@ function buildSystemHealth({
   const controlStatus = securityControl.status();
   const retention = summarizeOperationRetention(exports, retentionPolicy);
   const syncProblems = (sync.summary?.counts?.CONFLICT ?? 0) + (sync.summary?.counts?.FAILED ?? 0);
+  const syncHealthy = syncProblems === 0 && (!sync.centralConfigured || sync.centralReady);
   const storage = {
     ok: true,
     status: "OK",
@@ -1500,7 +1513,7 @@ function buildSystemHealth({
     check("Sesion", Boolean(auth.session?.username), auth.session ? `${auth.session.username} / ${auth.session.role}` : "Sin sesion"),
     check("Mision", controlStatus.missionMode !== "LOCKED_DOWN", `${missionConfig.status ?? "DRAFT"} / plan ${missionPlan.status ?? "DRAFT"}`),
     check("Custodia export", retention.pendingVerification === 0, `${retention.pendingVerification} paquetes pendientes de verificacion`),
-    check("Cola offline", syncProblems === 0, `${sync.summary?.due ?? 0} listos / ${syncProblems} conflictos o fallos / ${sync.mode}`)
+    check("Cola offline", syncHealthy, `${sync.summary?.due ?? 0} listos / ${syncProblems} conflictos o fallos / ${sync.mode}`)
   ];
   const alerts = [];
   if (!auditIntegrity.ok) {
@@ -1517,6 +1530,9 @@ function buildSystemHealth({
   }
   if (syncProblems > 0) {
     alerts.push({ severity: "WARNING", message: `${syncProblems} elementos requieren reconciliacion de sincronizacion` });
+  }
+  if (sync.centralConfigured && !sync.centralReady) {
+    alerts.push({ severity: "WARNING", message: "Gateway TAK configurado pero no listo; la cola permanece local" });
   }
   if (alerts.length === 0) {
     alerts.push({ severity: "INFO", message: "Sin alertas operativas activas" });

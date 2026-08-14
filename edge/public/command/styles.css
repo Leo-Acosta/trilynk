@@ -1148,6 +1148,24 @@ select {
   font-weight: 700;
 }
 
+.sync-link-status {
+  display: grid;
+  grid-template-columns: 1.4fr repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.sync-link-status span {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  background: #071018;
+}
+
+.sync-link-status small { color: var(--muted); text-transform: uppercase; }
+.sync-link-status strong { overflow: hidden; color: var(--green); text-overflow: ellipsis; white-space: nowrap; }
+
 .sync-entry-list { display: grid; gap: 6px; max-height: 260px; overflow: auto; }
 .sync-entry {
   display: grid;
@@ -1164,6 +1182,8 @@ select {
 
 @media (max-width: 760px) {
   .sync-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sync-link-status { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sync-link-status span:first-child { grid-column: 1 / -1; }
   .sync-entry { grid-template-columns: 1fr 1fr; }
   .sync-entry > span { grid-column: 1 / -1; }
 }

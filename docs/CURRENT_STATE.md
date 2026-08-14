@@ -62,3 +62,16 @@ Antes de continuar desde una sesion nueva, comprobar este archivo, `git status`,
 - Modo honesto `LOCAL_ONLY` mientras no exista central configurado.
 - Entradas historicas sin payload quedan `BLOCKED`, nunca se presentan como enviables.
 - Validacion: 115/115 pruebas aprobadas, incluyendo concurrencia e indice local recuperable desde la cola durable.
+
+## GATE 28 - gateway autenticado CoT / TAK
+
+- Rama: `codex/gate-28-tak-gateway`.
+- Build: `gate-28-tak-gateway-1`.
+- Gateway HTTPS con TLS 1.3, mTLS obligatorio, CA explicita y pin SHA-256 opcional.
+- Recibos centrales deben confirmar la misma idempotency key antes de marcar entrega.
+- Drenaje automatico acotado se activa solamente con gateway y certificado listos.
+- Configuracion incompleta o certificado fuera de vigencia deja la cola intacta.
+- UI muestra destino, TLS, mTLS, certificado y ultimo intento sin exponer secretos.
+- No se contacto un central externo; la prueba integrada requiere endpoint y certificados autorizados.
+- Validacion: 120/120 pruebas aprobadas y security scan aprobado.
+- Siguiente: GATE 29, validacion de hardware y enlace de campo.

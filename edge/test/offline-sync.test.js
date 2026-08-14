@@ -25,6 +25,22 @@ test("offline queue persists payload and reports local-only readiness", async (t
   assert.equal(status.summary.counts.PENDING, 1);
   assert.equal((await restored.listOutbox())[0].payload, sampleCot);
   assert.equal((await service.run()).error, "central_not_configured");
+  assert.equal(service.startScheduler(), false);
+});
+
+test("automatic sync scheduler starts only once for a ready central", async (t) => {
+  const { store } = await createStore(t);
+  const service = new OfflineSyncService({
+    store,
+    transport: { isReady: () => true, send: async () => ({ accepted: true }) }
+  });
+  t.after(() => service.stopScheduler());
+
+  assert.equal(service.startScheduler({ intervalMs: 1_000 }), true);
+  assert.equal(service.startScheduler({ intervalMs: 1_000 }), false);
+  assert.equal((await service.status()).schedulerActive, true);
+  assert.equal(service.stopScheduler(), true);
+  assert.equal((await service.status()).schedulerActive, false);
 });
 
 test("concurrent duplicate events produce one durable queue entry", async (t) => {
@@ -128,11 +144,14 @@ test("sync HTTP API is role protected and never exposes queued payload", async (
 
   const forbidden = await fetch(`${baseUrl}/v1/sync/run`, { method: "POST", headers: authHeaders(operator), body: "{}" });
   const run = await fetch(`${baseUrl}/v1/sync/run`, { method: "POST", headers: authHeaders(supervisor), body: "{}" });
+  const runBody = await run.json();
   const status = await fetch(`${baseUrl}/v1/sync/status`, { headers: { cookie: supervisor.cookie } });
   const body = await status.json();
 
   assert.equal(forbidden.status, 403);
   assert.equal(run.status, 200);
+  assert.equal(runBody.results[0].entry.payload, undefined);
+  assert.equal(runBody.results[0].entry.payloadStored, true);
   assert.equal(body.summary.counts.DELIVERED, 1);
   assert.equal(body.entries[0].payload, undefined);
   assert.equal(body.entries[0].payloadStored, true);
