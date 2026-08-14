@@ -60,7 +60,7 @@ test("allows only whitelisted mutation paths", async (t) => {
 
 test("rate limits noisy local clients", async (t) => {
   const { baseUrl, close } = await startTestServer(t, {
-    firewall: new LocalFirewall({ maxRequestsPerMinute: 2 })
+    firewall: new LocalFirewall({ maxReadRequestsPerMinute: 2 })
   });
 
   await fetch(`${baseUrl}/health`);
@@ -70,6 +70,34 @@ test("rate limits noisy local clients", async (t) => {
   assert.equal(limited.status, 429);
   assert.equal((await limited.json()).error, "rate_limited");
   await close();
+});
+
+test("does not rate limit command shell like API calls", async (t) => {
+  const firewall = new LocalFirewall({ maxReadRequestsPerMinute: 2, maxAssetRequestsPerMinute: 6 });
+  const apiUrl = new URL("http://127.0.0.1/health");
+  const commandUrl = new URL("http://127.0.0.1/command");
+  const req = fakeLocalRequest();
+
+  assert.equal(firewall.inspect(req, apiUrl).ok, true);
+  assert.equal(firewall.inspect(req, apiUrl).ok, true);
+  assert.equal(firewall.inspect(req, apiUrl).reason, "rate_limited");
+
+  assert.equal(firewall.inspect(req, commandUrl).ok, true);
+});
+
+test("isolates asset traffic from API read limits", () => {
+  const firewall = new LocalFirewall({ maxReadRequestsPerMinute: 2, maxAssetRequestsPerMinute: 3 });
+  const apiUrl = new URL("http://127.0.0.1/health");
+  const assetUrl = new URL("http://127.0.0.1/vendor/maplibre/maplibre-gl.mjs");
+  const req = fakeLocalRequest();
+
+  assert.equal(firewall.inspect(req, assetUrl).ok, true);
+  assert.equal(firewall.inspect(req, assetUrl).ok, true);
+  assert.equal(firewall.inspect(req, assetUrl).ok, true);
+  assert.equal(firewall.inspect(req, assetUrl).reason, "rate_limited");
+  assert.equal(firewall.inspect(req, apiUrl).ok, true);
+  assert.equal(firewall.inspect(req, apiUrl).ok, true);
+  assert.equal(firewall.inspect(req, apiUrl).reason, "rate_limited");
 });
 
 async function startTestServer(t, overrides = {}) {
@@ -89,7 +117,10 @@ async function startTestServer(t, overrides = {}) {
   });
   return {
     baseUrl,
-    close: () => new Promise((resolve) => server.close(resolve))
+    close: () => new Promise((resolve) => {
+      server.closeAllConnections?.();
+      server.close(resolve);
+    })
   };
 }
 
@@ -114,4 +145,12 @@ function rawHttpGet(url, headers = {}) {
     req.on("error", reject);
     req.end();
   });
+}
+
+function fakeLocalRequest(method = "GET") {
+  return {
+    method,
+    headers: { host: "127.0.0.1" },
+    socket: { remoteAddress: "127.0.0.1" }
+  };
 }

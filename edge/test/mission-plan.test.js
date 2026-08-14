@@ -6,7 +6,7 @@ import test from "node:test";
 import { LocalAuthService } from "../src/auth.js";
 import { createApp } from "../src/http.js";
 import { MissionConfigStore } from "../src/mission-config-store.js";
-import { MissionPlanStore, planToCot } from "../src/mission-plan-store.js";
+import { MissionPlanStore, planToCot, routeDistanceKm } from "../src/mission-plan-store.js";
 import { SecurityAuditLog } from "../src/security-audit.js";
 import { SecurityControlState } from "../src/security-control.js";
 import { JsonlStore } from "../src/store.js";
@@ -22,6 +22,19 @@ test("plan domain creates valid CoT route event", () => {
   assert.match(result.uid, /^trilynk-plan-condor-01-route-north-/);
   assert.match(result.cot, /<event\b/);
   assert.match(result.cot, /<__route/);
+});
+
+test("plan derives route distance server-side instead of trusting client metrics", async () => {
+  const store = new MissionPlanStore();
+  const waypoints = [
+    { id: "a", label: "A", lat: -34.6037, lon: -58.3816, role: "START" },
+    { id: "b", label: "B", lat: -34.6137, lon: -58.3816, role: "END" }
+  ];
+  const result = await store.update({ waypoints, metrics: { distanceKm: 9999, estimatedMinutes: 1 } });
+
+  assert.equal(result.plan.metrics.distanceKm, routeDistanceKm(waypoints));
+  assert.notEqual(result.plan.metrics.distanceKm, 9999);
+  assert.ok(result.plan.metrics.estimatedMinutes > 1);
 });
 
 test("mission plan persists validates and publishes CoT", async (t) => {

@@ -83,6 +83,7 @@ export function defaultMissionPlan() {
       distanceKm: 8.6,
       estimatedMinutes: 130,
       elevationGainM: 420,
+      elevationSource: "NOT_AVAILABLE",
       risk: "MEDIO"
     },
     waypoints: [
@@ -155,10 +156,14 @@ function normalizePlan(input) {
     distanceKm: numberOr(base.metrics.distanceKm, merged.metrics?.distanceKm),
     estimatedMinutes: Math.max(1, Number.parseInt(merged.metrics?.estimatedMinutes ?? base.metrics.estimatedMinutes, 10)),
     elevationGainM: Math.max(0, Number.parseInt(merged.metrics?.elevationGainM ?? base.metrics.elevationGainM, 10)),
+    elevationSource: String(merged.metrics?.elevationSource ?? base.metrics.elevationSource).slice(0, 24),
     risk: String(merged.metrics?.risk ?? base.metrics.risk).slice(0, 24)
   };
   merged.waypoints = Array.isArray(merged.waypoints) ? merged.waypoints.map(normalizeWaypoint).slice(0, 64) : base.waypoints;
   merged.coverageZones = Array.isArray(merged.coverageZones) ? merged.coverageZones.map(normalizeCoverage).slice(0, 16) : base.coverageZones;
+  const routeDistance = routeDistanceKm(merged.waypoints);
+  merged.metrics.distanceKm = routeDistance;
+  merged.metrics.estimatedMinutes = Math.max(1, Math.round((routeDistance / 4) * 60));
   merged.validation = validatePlan(merged);
   return merged;
 }
@@ -231,6 +236,26 @@ function numberOr(fallback, value) {
 
 function round(value) {
   return Math.round(value * 100000) / 100000;
+}
+
+export function routeDistanceKm(points = []) {
+  let total = 0;
+  for (let index = 1; index < points.length; index += 1) {
+    total += haversineKm(points[index - 1], points[index]);
+  }
+  return Math.round(total * 100) / 100;
+}
+
+function haversineKm(left, right) {
+  if (!validWaypoint(left) || !validWaypoint(right)) return 0;
+  const radiusKm = 6371.0088;
+  const toRadians = (value) => Number(value) * Math.PI / 180;
+  const leftLat = toRadians(left.lat);
+  const rightLat = toRadians(right.lat);
+  const deltaLat = rightLat - leftLat;
+  const deltaLon = toRadians(right.lon) - toRadians(left.lon);
+  const a = Math.sin(deltaLat / 2) ** 2 + Math.cos(leftLat) * Math.cos(rightLat) * Math.sin(deltaLon / 2) ** 2;
+  return 2 * radiusKm * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
 function sanitizeUid(value) {

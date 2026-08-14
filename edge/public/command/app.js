@@ -1,3 +1,13 @@
+import {
+  compassHeadingFromDeviceOrientation,
+  formatHeading,
+  headingCardinal,
+  normalizeHeading,
+  shortestHeadingDelta
+} from "./compass-math.js";
+
+const CLIENT_BUILD = "gate-plan-real-5";
+
 const endpoints = {
   session: "/v1/auth/session",
   login: "/v1/auth/login",
@@ -21,7 +31,17 @@ const endpoints = {
   mediaSessions: "/v1/media/sessions",
   chat: "/v1/chat/messages",
   mission: "/v1/mission/records",
+  maps: "/v1/maps/status",
+  mapsDiagnostics: "/v1/maps/diagnostics",
+  mapsPrepare: "/v1/maps/prepare",
+  location: "/v1/location/status",
+  locationRecord: "/v1/location/records",
+  locationAudit: "/v1/location/audit",
   security: "/v1/security/status",
+  systemHealth: "/v1/system/health",
+  compassAudit: "/v1/compass/audit",
+  securityAudit: "/v1/security/audit",
+  securityAuditExport: "/v1/security/audit/export",
   modules: "/v1/modules/status",
   air: "/v1/air/status",
   telemetry: "/v1/air/telemetry",
@@ -32,6 +52,7 @@ const endpoints = {
 
 let autoRefresh = true;
 let refreshTimer = null;
+let refreshInFlight = null;
 let state = {};
 let chatKindFilter = "";
 let csrfToken = "";
@@ -40,7 +61,42 @@ let airEnduranceSnapshot = null;
 let lastOperationExport = null;
 let selectedOperationExport = null;
 let lastVerifiedOperation = null;
+let operationalGeoJsonCache = null;
+let operationalGeoJsonUrl = "";
+let serverMapDiagnostics = null;
+let currentView = "overview";
+let planDraft = null;
+let planDraftDirty = false;
+let planAddMode = false;
+let planMapSyncInFlight = null;
+const compassState = {
+  heading: 0,
+  mode: "DEMO_MANUAL",
+  status: "DEMO MANUAL",
+  accuracy: null,
+  north: "PENDIENTE",
+  source: "slider manual",
+  permission: "PENDIENTE",
+  lastDelta: 0,
+  listener: null
+};
+const locationState = {
+  mode: "DEMO",
+  permission: "PENDIENTE",
+  source: "demo",
+  current: null,
+  watchId: null,
+  follow: false,
+  lastError: "--",
+  support: "NO VERIFICADO",
+  secureContext: window.isSecureContext ? "SEGURO" : "NO SEGURO"
+};
 const mapAdapter = createDemoMapAdapter("mission-map");
+const offlineMap = createOfflineMapGuard({ containerId: "offline-map-layer" });
+const planOfflineMap = createOfflineMapGuard({
+  containerId: "plan-offline-map-layer",
+  onMapClick: addPlanWaypointFromMap
+});
 
 document.querySelectorAll(".nav-button").forEach((button) => {
   button.addEventListener("click", () => showView(button.dataset.view));
@@ -70,6 +126,21 @@ document.getElementById("operation-copy-sha").addEventListener("click", copyOper
 document.getElementById("operation-delete-package").addEventListener("click", deleteOperationPackage);
 document.getElementById("operation-refresh-history").addEventListener("click", refreshOperationHistory);
 document.getElementById("operation-apply-retention").addEventListener("click", applyOperationRetention);
+document.getElementById("audit-apply-filter").addEventListener("click", refreshAuditConsole);
+document.getElementById("audit-export").addEventListener("click", exportAuditLog);
+document.getElementById("system-health-refresh").addEventListener("click", refreshSystemHealth);
+document.getElementById("compass-activate").addEventListener("click", activateCompass);
+document.getElementById("compass-demo").addEventListener("click", enableCompassDemo);
+document.getElementById("compass-heading-input").addEventListener("input", updateCompassDemoHeading);
+document.getElementById("gps-activate-panel").addEventListener("click", activateGpsReal);
+document.getElementById("gps-diagnostic").addEventListener("click", diagnoseGps);
+document.getElementById("gps-center").addEventListener("click", centerOnOperator);
+document.getElementById("gps-follow").addEventListener("click", toggleGpsFollow);
+document.getElementById("gps-register").addEventListener("click", registerCurrentGps);
+document.getElementById("gps-register-panel").addEventListener("click", registerCurrentGps);
+document.getElementById("map-zoom-in").addEventListener("click", () => offlineMap.zoomIn());
+document.getElementById("map-zoom-out").addEventListener("click", () => offlineMap.zoomOut());
+document.getElementById("map-prepare-current").addEventListener("click", prepareCurrentOfflineMap);
 document.getElementById("sos-form").addEventListener("submit", sendSos);
 document.getElementById("sos-form-secondary").addEventListener("submit", sendSos);
 document.getElementById("sos-open-map").addEventListener("click", () => showView("overview"));
@@ -86,13 +157,24 @@ document.getElementById("quick-video-map").addEventListener("click", openVideoOn
 document.getElementById("video-start-session").addEventListener("click", createVideoSession);
 document.getElementById("video-open-map").addEventListener("click", openVideoOnMap);
 document.getElementById("video-reconnect").addEventListener("click", verifyVideoLink);
-document.getElementById("browser-gps").addEventListener("click", addBrowserGpsRecord);
+document.getElementById("browser-gps").addEventListener("click", activateGpsReal);
 document.getElementById("config-save").addEventListener("click", saveMissionDraft);
 document.getElementById("config-validate").addEventListener("click", validateMissionConfig);
 document.getElementById("config-activate").addEventListener("click", activateMissionConfig);
 document.getElementById("plan-save").addEventListener("click", saveMissionPlan);
 document.getElementById("plan-validate").addEventListener("click", validateMissionPlan);
 document.getElementById("plan-publish").addEventListener("click", publishMissionPlanCot);
+document.getElementById("plan-zoom-in").addEventListener("click", () => planOfflineMap.zoomIn());
+document.getElementById("plan-zoom-out").addEventListener("click", () => planOfflineMap.zoomOut());
+document.getElementById("plan-fit-route").addEventListener("click", () => {
+  if (!planOfflineMap.fitPlan(activePlan())) toast("No hay puntos validos para encuadrar");
+});
+document.getElementById("plan-add-mode").addEventListener("click", togglePlanAddMode);
+document.getElementById("plan-add-gps").addEventListener("click", addPlanWaypointFromGps);
+document.getElementById("plan-remove-last").addEventListener("click", removeLastPlanWaypoint);
+document.getElementById("plan-layer-route").addEventListener("change", (event) => planOfflineMap.setPlanLayerVisibility("route", event.target.checked));
+document.getElementById("plan-layer-points").addEventListener("change", (event) => planOfflineMap.setPlanLayerVisibility("points", event.target.checked));
+document.getElementById("plan-layer-coverage").addEventListener("change", (event) => planOfflineMap.setPlanLayerVisibility("coverage", event.target.checked));
 document.getElementById("air-move-form").addEventListener("submit", moveAir);
 document.getElementById("air-rth").addEventListener("click", returnAirHome);
 document.getElementById("air-forbidden").addEventListener("click", testForbiddenAirCommand);
@@ -103,8 +185,10 @@ document.querySelectorAll(".touch-keyboard button").forEach((button) => {
 showView("overview");
 initialize();
 setInterval(tickAirEnduranceClock, 1000);
+setInterval(checkClientBuild, 30_000);
 
 async function initialize() {
+  await checkClientBuild();
   const session = await loadJson(endpoints.session, { silentAuth: true });
   if (session?.session) {
     setSession(session.session);
@@ -115,10 +199,49 @@ async function initialize() {
   showLogin();
 }
 
+async function checkClientBuild() {
+  try {
+    const response = await fetch("/command/build.json", { cache: "no-store" });
+    if (!response.ok) return;
+    const manifest = await response.json();
+    if (manifest.build === CLIENT_BUILD) return;
+    if (planDraftDirty) {
+      toast("Actualizacion disponible. Guarde o descarte el borrador antes de recargar.");
+      return;
+    }
+    window.location.reload();
+  } catch {
+    // El control de version no bloquea una operacion offline activa.
+  }
+}
+
 async function refresh() {
-    const entries = await Promise.all(
-      Object.entries(endpoints)
-        .filter(([key]) => ![
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = performRefresh();
+  try {
+    return await refreshInFlight;
+  } finally {
+    refreshInFlight = null;
+  }
+}
+
+async function performRefresh() {
+  const sessionPayload = await loadJson(endpoints.session, { silentAuth: true });
+  if (!sessionPayload?.session) return false;
+  setSession(sessionPayload.session);
+  state.session = sessionPayload;
+
+  const mapsPayload = await loadJson(endpoints.maps);
+  if (mapsPayload && !mapsPayload.error) {
+    state.maps = mapsPayload;
+  } else if (!state.maps) {
+    state.maps = mapsPayload;
+  }
+
+  const settled = await Promise.allSettled(
+    Object.entries(endpoints)
+      .filter(([key]) => ![
+          "session",
           "login",
           "logout",
           "missionValidate",
@@ -129,33 +252,71 @@ async function refresh() {
           "report",
           "operationExport",
           "operationVerify",
-          "operationRetention"
+          "operationRetention",
+          "maps",
+          "mapsDiagnostics",
+          "mapsPrepare",
+          "locationRecord",
+          "locationAudit",
+          "securityAuditExport"
         ].includes(key))
-        .map(async ([key, url]) => [key, await loadJson(url)])
-    );
-  state = Object.fromEntries(entries);
-  if (state.session?.session) {
-    setSession(state.session.session);
+        .map(async ([key, url]) => {
+          const started = performance.now();
+          const payload = await loadJson(url);
+          if (key === "systemHealth" && payload && !payload.error) {
+            payload.localLatencyMs = Math.round(performance.now() - started);
+          }
+          return [key, payload];
+        })
+  );
+  for (const result of settled) {
+    if (result.status !== "fulfilled") continue;
+    const [key, payload] = result.value;
+    if (payload && !payload.error) {
+      state[key] = payload;
+    } else if (!(key in state)) {
+      state[key] = payload;
+    }
   }
-  renderAll();
+  await renderAll();
+  return true;
 }
 
 async function loadJson(url, { silentAuth = false } = {}) {
-  const response = await fetch(url, { cache: "no-store" });
-  if (response.status === 401) {
-    clearSession();
-    if (!silentAuth) {
-      toast("Sesion requerida o expirada");
+  try {
+    const response = await fetch(url, { cache: "no-store" });
+    if (response.status === 401) {
+      handleSessionExpired(silentAuth);
+      return { error: 401, reason: "auth_required", url };
     }
-    return { error: response.status, url };
+    if (response.status === 429) {
+      return {
+        error: 429,
+        reason: "rate_limited",
+        retryAfter: response.headers.get("retry-after"),
+        url
+      };
+    }
+    if (!response.ok) {
+      return { error: response.status, reason: `http_${response.status}`, url };
+    }
+    return await response.json();
+  } catch (error) {
+    return { error: "network_error", reason: error.message, url };
   }
-  if (!response.ok) {
-    return { error: response.status, url };
-  }
-  return response.json();
 }
 
-function renderAll() {
+function handleSessionExpired(silentAuth) {
+  if (!currentSession) {
+    showLogin();
+    return;
+  }
+  clearSession();
+  setLoginStatus("La sesion local vencio o el servidor se reinicio. Ingrese nuevamente.");
+  if (!silentAuth) toast("Sesion requerida o expirada");
+}
+
+async function renderAll() {
   renderSession();
   renderTopStatus();
   renderNode();
@@ -166,18 +327,27 @@ function renderAll() {
   renderCounters();
   renderChat();
   renderOperationalSummary();
+  renderCompass();
+  renderLocationStatus();
+  await renderMapStatus();
   renderMissionConfig();
   renderPlan();
+  if (currentView === "plan") await syncPlanOfflineMap();
   renderVoiceStatus();
   renderVideoStatus();
   renderLinksStatus();
   renderModulesStatus();
   renderSosStatus();
-  mapAdapter.render(state.mission?.records ?? []);
+  if (!offlineMap.isActive()) {
+    mapAdapter.render(state.mission?.records ?? [], state.maps);
+  }
+  offlineMap.renderRecords(state.mission?.records ?? []);
   renderSecurity();
+  renderSystemHealth();
   renderAudit();
   renderEvents();
   renderOperationHistory();
+  renderAuditConsole();
 }
 
 function renderSession() {
@@ -199,6 +369,309 @@ function renderOperationalSummary() {
   setText("op-event-count", String(state.events?.events?.length ?? 0));
   setText("op-air-status", state.air?.mode ?? "--");
   setText("map-record-status", `${state.mission?.records?.length ?? 0} REG`);
+}
+
+function renderLocationStatus() {
+  const backend = state.location ?? {};
+  const latest = locationState.current ?? backend.latest ?? null;
+  const source = latest ? locationState.source || backend.source : backend.source ?? "demo";
+  const isReal = source === "browser-gps" || locationState.mode === "GPS_REAL";
+  const gpsLabel = locationState.mode === "SOLICITANDO"
+    ? "GPS SOLICITANDO"
+    : isReal
+      ? "GPS REAL ACTIVO"
+      : locationState.mode === "NO_DISPONIBLE"
+        ? "GPS NO DISPONIBLE"
+        : backend.status === "GPS_DEMO"
+          ? "GPS DEMO"
+          : "GPS NO DISPONIBLE";
+  setText("gps-status", gpsLabel);
+  setText("map-gps-mode", gpsLabel);
+  setText("gps-source-state", locationState.mode === "SOLICITANDO" ? "SOLICITANDO" : isReal ? "GPS REAL" : backend.sourceLabel ?? "DEMO");
+  setText("gps-permission-state", locationState.permission);
+  setText("gps-lat", latest?.lat != null ? formatCoord(latest.lat) : "--");
+  setText("gps-lon", latest?.lon != null ? formatCoord(latest.lon) : "--");
+  setText("gps-accuracy", latest?.accuracy != null ? `${Math.round(latest.accuracy)} m` : "--");
+  setText("gps-timestamp", latest?.timestamp ? formatTime(latest.timestamp) : latest?.createdAt ? formatTime(latest.createdAt) : "--");
+  setText("gps-follow-state", locationState.follow ? "ON" : "OFF");
+  setText("gps-secure-state", `${locationState.secureContext} / ${locationState.support}`);
+  setText("gps-error-state", locationState.lastError);
+  document.getElementById("gps-source-state").className = `badge ${isReal ? "ok" : locationState.mode === "NO_DISPONIBLE" ? "bad" : "warn"}`;
+}
+
+async function renderMapStatus() {
+  let maps = state.maps;
+  if (!maps || maps.error) maps = await loadJson(endpoints.maps);
+  if (!maps || maps.error) {
+    maps = state.maps ?? {};
+  } else {
+    state.maps = maps;
+  }
+  const offlineReady = Boolean(maps.offlineReady);
+  const prepared = maps.activePreparedMap ?? maps.preparedMaps?.[0] ?? null;
+  const missionMap = document.getElementById("mission-map");
+  if (offlineReady && maps.activeMap?.type === "PMTILES") {
+    operationalGeoJsonCache = null;
+    operationalGeoJsonUrl = "";
+    missionMap?.classList.add("expects-offline-map");
+  } else {
+    missionMap?.classList.remove("expects-offline-map");
+    await loadOperationalGeoJson(maps);
+  }
+  let active = false;
+  let mapLoadReason = "";
+  if (offlineReady && maps.activeMap?.type === "PMTILES") {
+    setText("map-renderer-mode", "PMTILES");
+    setText("map-offline-mode", "CARGANDO MAPA OFFLINE");
+    setText("map-offline-state", "PMTILES ACTIVO");
+    const loaded = await offlineMap.load(maps);
+    active = loaded.ok;
+    if (!active && loaded.reason) {
+      console.warn("TRILYNK offline map fallback", loaded.reason);
+      maps.lastClientError = loaded.reason;
+      mapLoadReason = loaded.reason;
+      missionMap?.classList.remove("expects-offline-map");
+      offlineMap.destroy();
+      await loadOperationalGeoJson(maps);
+    }
+  } else {
+    offlineMap.destroy();
+    if (!offlineReady) await auditMapEvent("offline_map_fallback_demo", { reason: "no_offline_file" });
+  }
+  const diagnostics = offlineMap.diagnostics();
+  if (currentSession?.role === "admin") {
+    serverMapDiagnostics = await loadJson(endpoints.mapsDiagnostics);
+  } else {
+    serverMapDiagnostics = null;
+  }
+  const renderer = active ? "MAPA REAL" : operationalGeoJsonCache ? "BA GEOJSON" : "TOPO DEMO";
+  setText("map-renderer-mode", renderer);
+  setText("view-subtitle", active ? "Mapa operativo offline - PMTiles" : operationalGeoJsonCache ? "Capa operativa local - GeoJSON" : "Mapa operativo local - DEMO");
+  setText("map-description", active
+    ? "Cartografia vectorial offline PMTiles con registros reales del Core/Edge."
+    : operationalGeoJsonCache
+      ? "Capa operativa GeoJSON local; cartografia base PMTiles no disponible."
+      : "Representacion topografica DEMO con registros reales del Core/Edge.");
+  setText("map-base-legend", active ? "Cartografia PMTiles offline" : operationalGeoJsonCache ? "Capa GeoJSON local" : "Terreno GPS DEMO");
+  setText("map-offline-mode", active ? "MAPA REAL ACTIVO" : operationalGeoJsonCache ? "CAPA BUENOS AIRES ACTIVA" : offlineReady ? "MAPA REAL CON ERROR" : "MAPA OFFLINE NO CARGADO");
+  setText("map-offline-state", active ? "PMTILES ACTIVO" : operationalGeoJsonCache ? "GEOJSON LOCAL" : offlineReady ? "FALLBACK DEMO" : "SIN MAPA OFFLINE");
+  setText("map-active-name", offlineReady
+    ? `${maps.activeMap?.name ?? "offline"} / ${maps.activeMap?.type ?? "--"} / ${active ? "MapLibre" : `FALLBACK: ${mapLoadReason || diagnostics.lastError || maps.lastClientError || maps.renderer || "--"}`}`
+    : operationalGeoJsonCache
+      ? `${maps.operationalGeoJson?.name ?? "buenos-aires"} / capa operativa local / PMTiles pendiente`
+      : "GPS opera sobre mapa demo. Cargue PMTiles/MBTiles en edge/data/maps.");
+  const webGlLabel = diagnostics.webgl == null ? "--" : diagnostics.webgl ? "SI" : "NO";
+  setText("map-diagnostics", offlineReady
+    ? `Renderer: ${diagnostics.renderer} / Source: ${diagnostics.source} / WebGL: ${webGlLabel} / Carga: ${diagnostics.loaded ? "OK" : active ? "INICIADA" : "ERROR"}`
+    : "Renderer: DEMO / Source: NONE / WebGL: -- / Carga: SIN MAPA");
+  setText("map-client-diagnostics", [
+    `Navegador: ${diagnostics.browser ?? "--"}`,
+    `MapLibre: ${diagnostics.mapLibreSupported == null ? "--" : diagnostics.mapLibreSupported ? "SI" : "NO"}`,
+    `Canvas: ${diagnostics.container ? `${diagnostics.container.width}x${diagnostics.container.height}` : "--"}`,
+    `Seguro: ${diagnostics.secureContext ? "SI" : "NO"}`
+  ].join(" / "));
+  setText("map-server-diagnostics", serverMapDiagnostics?.error
+    ? `Servidor: SIN ACCESO (${serverMapDiagnostics.error})`
+    : serverMapDiagnostics
+      ? `Servidor: ${serverMapDiagnostics.serverReady ? "LISTO" : "NO LISTO"} / Header: ${serverMapDiagnostics.archive?.headerValid ? "PMTILES v3 OK" : "--"} / Range: ${serverMapDiagnostics.archive?.rangeSupported ? "SI" : "NO"}`
+      : "Servidor: diagnostico disponible para admin");
+  setText("map-prepared-name", prepared ? `${prepared.name ?? prepared.slug} / ${prepared.status ?? "--"}` : "SIN ZONA");
+  setText("map-prepared-estimate", prepared?.estimated
+    ? `${prepared.estimated.areaKm2} km2 / ${prepared.estimated.weightRangeMb} / riesgo ${prepared.estimated.riskLevel}`
+    : "Prepare una zona; luego confirme descarga/generacion PMTiles.");
+  const layers = prepared?.layers ?? maps.manifest?.preparedMaps?.[0]?.layers ?? [];
+  setHtml("map-layer-list", layers.length > 0
+    ? layers.slice(0, 12).map((layer) => `<span>${escapeHtml(layer)}</span>`).join("")
+    : "<span>sin capas preparadas</span>");
+}
+
+function renderCompass() {
+  const heading = normalizeHeading(compassState.heading) ?? 0;
+  const delta = shortestHeadingDelta(0, heading) ?? 0;
+  const statusClass = compassState.mode === "SENSOR_REAL" ? "ok" : compassState.mode === "DEMO_MANUAL" ? "warn" : "bad";
+  setText("compass-heading", formatHeading(heading));
+  setText("compass-cardinal", headingCardinal(heading));
+  setText("compass-status", compassState.status);
+  setText("compass-north-type", compassState.north);
+  setText("compass-accuracy", compassState.accuracy == null ? "--" : `${Math.round(compassState.accuracy)} deg`);
+  setText("compass-source", compassState.source);
+  setText("compass-note", compassState.mode === "SENSOR_REAL"
+    ? "Lectura entregada por el navegador. Validacion fisica pendiente."
+    : compassState.mode === "DEMO_MANUAL"
+      ? "DEMO / SIN SENSOR FISICO: rumbo manual para entrenamiento visual."
+      : "Sin sensor fisico disponible o sin permiso del navegador.");
+  document.getElementById("compass-status").className = `badge ${statusClass}`;
+  document.getElementById("compass-needle").style.transform = `translate(-50%, -92%) rotate(${delta}deg)`;
+  document.getElementById("compass-face").style.setProperty("--heading", `${heading}deg`);
+  document.getElementById("compass-heading-input").value = String(Math.round(heading));
+  document.querySelectorAll(".map-compass").forEach((element) => {
+    element.style.setProperty("--map-heading", `${heading}deg`);
+    const label = element.querySelector("span");
+    if (label) label.textContent = headingCardinal(heading);
+  });
+}
+
+async function activateCompass() {
+  if (!("DeviceOrientationEvent" in window)) {
+    setCompassMode({
+      mode: "DEMO_MANUAL",
+      status: "DEMO MANUAL",
+      source: "DeviceOrientationEvent ausente",
+      north: "PENDIENTE"
+    });
+    await auditCompass("compass_sensor_not_supported");
+    toast("Sensor no soportado en este navegador. Brújula queda en DEMO manual.");
+    return;
+  }
+  try {
+    if (typeof DeviceOrientationEvent.requestPermission === "function") {
+      const permission = await DeviceOrientationEvent.requestPermission();
+      compassState.permission = permission;
+      if (permission !== "granted") {
+        setCompassMode({
+          mode: "DEMO_MANUAL",
+          status: "DEMO MANUAL",
+          source: "permiso denegado",
+          north: "PENDIENTE"
+        });
+        await auditCompass("compass_permission_denied");
+        toast("Permiso de brújula denegado. Queda en DEMO manual.");
+        return;
+      }
+    }
+    if (compassState.listener) {
+      window.removeEventListener("deviceorientationabsolute", compassState.listener);
+      window.removeEventListener("deviceorientation", compassState.listener);
+    }
+    compassState.listener = handleDeviceOrientation;
+    window.addEventListener("deviceorientationabsolute", compassState.listener, true);
+    window.addEventListener("deviceorientation", compassState.listener, true);
+    setCompassMode({
+      mode: "SENSOR_REAL",
+      status: "SENSOR REAL",
+      source: "esperando sensor",
+      north: "PENDIENTE"
+    });
+    await auditCompass("compass_sensor_activated");
+  } catch (error) {
+    setCompassMode({
+      mode: "DEMO_MANUAL",
+      status: "DEMO MANUAL",
+      source: error.message,
+      north: "PENDIENTE"
+    });
+    await auditCompass("compass_permission_error");
+    toast("No se pudo activar sensor. Brújula queda en DEMO manual.");
+  }
+}
+
+function handleDeviceOrientation(event) {
+  const reading = compassHeadingFromDeviceOrientation(event);
+  if (reading.heading == null) return;
+  setCompassMode({
+    mode: "SENSOR_REAL",
+    status: "SENSOR REAL",
+    heading: reading.heading,
+    accuracy: reading.accuracy,
+    source: reading.source,
+    north: reading.north
+  });
+}
+
+async function enableCompassDemo() {
+  if (compassState.listener) {
+    window.removeEventListener("deviceorientationabsolute", compassState.listener);
+    window.removeEventListener("deviceorientation", compassState.listener);
+    compassState.listener = null;
+  }
+  setCompassMode({
+    mode: "DEMO_MANUAL",
+    status: "DEMO MANUAL",
+    heading: Number(document.getElementById("compass-heading-input").value),
+    accuracy: null,
+    source: "slider manual",
+    north: "PENDIENTE"
+  });
+  await auditCompass("compass_demo_enabled");
+}
+
+function updateCompassDemoHeading(event) {
+  if (compassState.mode !== "DEMO_MANUAL") {
+    compassState.mode = "DEMO_MANUAL";
+    compassState.status = "DEMO MANUAL";
+    compassState.source = "slider manual";
+    compassState.north = "PENDIENTE";
+  }
+  setCompassMode({
+    heading: Number(event.currentTarget.value),
+    accuracy: null
+  });
+}
+
+function setCompassMode(update) {
+  const previous = normalizeHeading(compassState.heading) ?? 0;
+  Object.assign(compassState, update);
+  compassState.heading = normalizeHeading(compassState.heading) ?? 0;
+  compassState.lastDelta = shortestHeadingDelta(previous, compassState.heading) ?? 0;
+  renderCompass();
+}
+
+async function auditCompass(event) {
+  if (!csrfToken) return;
+  await postJson(endpoints.compassAudit, {
+    event,
+    mode: compassState.mode,
+    heading: normalizeHeading(compassState.heading),
+    source: compassState.source,
+    north: compassState.north
+  });
+}
+
+function renderSystemHealth() {
+  const health = state.systemHealth ?? {};
+  const readiness = health.readiness ?? {};
+  const api = health.api ?? {};
+  const storage = health.storage ?? {};
+  const audit = health.audit ?? {};
+  const exports = health.exports ?? {};
+  const session = health.session ?? {};
+  const firewall = health.firewall ?? {};
+  const latency = Number.isFinite(health.localLatencyMs) ? `${health.localLatencyMs} ms` : "--";
+  setText("system-readiness-state", readiness.status ?? "--");
+  setText("system-readiness-score", readiness.score == null ? "--" : `${readiness.score}%`);
+  setText("system-api-state", api.status ?? "--");
+  setText("system-latency", latency);
+  setText("system-storage-state", storage.ok ? "OK" : storage.status ?? "--");
+  setText("system-audit-state", audit.integrity?.ok ? "INTEGRA" : "REVISAR");
+  setText("system-export-state", exports.retention?.pendingVerification == null
+    ? "--"
+    : `${exports.retention.pendingVerification} pendientes`);
+  setText("system-session-state", session.active ? `${session.username} / ${session.role}` : "SIN SESION");
+  setText("system-firewall-state", firewall.mode ?? "--");
+  renderItemList("system-health-checks", readiness.checks ?? [], (check) => `
+    <div class="health-check ${check.status === "OK" ? "ok" : check.status === "WARN" ? "warn" : "bad"}">
+      <strong>${escapeHtml(check.status ?? "--")}</strong>
+      <span>${escapeHtml(check.name ?? "--")}</span>
+      <small>${escapeHtml(check.detail ?? "--")}</small>
+    </div>
+  `);
+  renderItemList("system-health-alerts", readiness.alerts ?? [], (alert) => `
+    <div class="health-alert ${alert.severity === "CRITICAL" ? "bad" : "warn"}">
+      <strong>${escapeHtml(alert.severity ?? "INFO")}</strong>
+      <span>${escapeHtml(alert.message ?? "--")}</span>
+    </div>
+  `);
+}
+
+async function refreshSystemHealth() {
+  const started = performance.now();
+  const payload = await loadJson(endpoints.systemHealth);
+  if (payload && !payload.error) {
+    payload.localLatencyMs = Math.round(performance.now() - started);
+  }
+  state.systemHealth = payload;
+  renderSystemHealth();
+  toast("Salud del sistema actualizada");
 }
 
 function renderMissionConfig() {
@@ -231,7 +704,8 @@ function renderMissionConfig() {
 }
 
 function renderPlan() {
-  const plan = state.missionPlan?.plan ?? {};
+  if (!planDraftDirty) planDraft = structuredClone(state.missionPlan?.plan ?? {});
+  const plan = activePlan();
   const metrics = plan.metrics ?? {};
   const waypoints = plan.waypoints ?? [];
   const validation = plan.validation ?? {};
@@ -241,12 +715,14 @@ function renderPlan() {
   setText("plan-distance", `${metrics.distanceKm ?? "8.6"} km`);
   setText("plan-time", formatMinutes(metrics.estimatedMinutes ?? 130));
   setText("plan-record-count", String(waypoints.length || Math.max(4, state.mission?.records?.length ?? 0)));
-  setText("plan-elevation", `${metrics.elevationGainM ?? 420} m`);
+  setText("plan-elevation", metrics.elevationSource === "MEASURED" ? `${metrics.elevationGainM} m` : "NO CALC.");
   setText("plan-risk", metrics.risk ?? "MEDIO");
   setText("plan-users-state", `${state.security?.operators?.length ?? "--"} OPS`);
   setText("plan-relay-state", state.lora?.status ?? "--");
   setText("plan-link-state", state.ip?.status ?? "--");
   setText("plan-validation-state", validation.ok ? (plan.status ?? "VALIDATED") : "PEND.");
+  setText("plan-points-layer-state", `${waypoints.length} ACTIVOS`);
+  setText("plan-coverage-layer-state", `${plan.coverageZones?.length ?? 0} ACTIVAS`);
   setText("plan-note", plan.lastCotUid
     ? `Ultimo CoT publicado: ${plan.lastCotUid}`
     : plan.validation?.errors?.length
@@ -255,6 +731,7 @@ function renderPlan() {
   setHtml("plan-waypoint-list", waypoints.map((point, index) => `
     <div class="plan-list-item"><strong>${index + 1}</strong><span>${escapeHtml(point.label)}</span><small>${escapeHtml(point.role)}</small></div>
   `).join(""));
+  planOfflineMap.renderPlan(plan);
 }
 
 function renderVoiceStatus() {
@@ -404,12 +881,177 @@ async function activateMissionConfig() {
 }
 
 async function saveMissionPlan() {
-  const plan = state.missionPlan?.plan ?? {};
+  const plan = activePlan();
+  const metrics = calculatePlanMetrics(plan.waypoints ?? [], plan.metrics ?? {});
   const response = await postJson(endpoints.missionPlan, {
-    description: plan.description ?? "Ruta local de campo con cobertura tactica."
+    description: plan.description ?? "Ruta local de campo con cobertura tactica.",
+    waypoints: plan.waypoints ?? [],
+    coverageZones: plan.coverageZones ?? [],
+    metrics
   }, { method: "PATCH" });
+  if (response.ok) {
+    planDraftDirty = false;
+    planDraft = null;
+    planAddMode = false;
+  }
   toast(response.ok ? "Plan persistido en backend" : `Plan no guardado: ${response.error}`);
   await refresh();
+}
+
+function activePlan() {
+  return planDraft ?? state.missionPlan?.plan ?? {};
+}
+
+function togglePlanAddMode() {
+  if (!planOfflineMap.isActive()) {
+    toast("Edicion bloqueada: el mapa real no esta operativo");
+    return;
+  }
+  planAddMode = !planAddMode;
+  updatePlanEditState();
+}
+
+function addPlanWaypointFromMap(coordinate) {
+  if (!planAddMode) return;
+  appendPlanWaypoint(coordinate);
+  planAddMode = false;
+  updatePlanEditState();
+}
+
+function addPlanWaypointFromGps() {
+  if (!locationState.current?.lat || !locationState.current?.lon) {
+    toast("GPS real sin lectura util. Active GPS y espere una posicion.");
+    return;
+  }
+  appendPlanWaypoint(locationState.current);
+}
+
+function appendPlanWaypoint(coordinate) {
+  const lat = Number(coordinate?.lat);
+  const lon = Number(coordinate?.lon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+    toast("Coordenada rechazada");
+    return;
+  }
+  const current = structuredClone(activePlan());
+  const points = Array.isArray(current.waypoints) ? current.waypoints : [];
+  if (points.length >= 64) {
+    toast("Limite operativo: 64 puntos por ruta");
+    return;
+  }
+  const role = document.getElementById("plan-point-role").value;
+  const label = document.getElementById("plan-point-label").value.trim() || `Punto ${points.length + 1}`;
+  points.push({
+    id: `wp-${Date.now().toString(36)}`,
+    label: label.slice(0, 80),
+    role,
+    lat: Math.round(lat * 100000) / 100000,
+    lon: Math.round(lon * 100000) / 100000
+  });
+  current.waypoints = points;
+  current.metrics = calculatePlanMetrics(points, current.metrics ?? {});
+  current.status = "DRAFT";
+  planDraft = current;
+  planDraftDirty = true;
+  renderPlan();
+  toast(`Punto ${points.length} agregado. Guarde el plan para persistirlo.`);
+}
+
+function removeLastPlanWaypoint() {
+  const current = structuredClone(activePlan());
+  const points = Array.isArray(current.waypoints) ? current.waypoints : [];
+  if (!points.length) {
+    toast("No hay puntos para quitar");
+    return;
+  }
+  points.pop();
+  current.waypoints = points;
+  current.metrics = calculatePlanMetrics(points, current.metrics ?? {});
+  current.status = "DRAFT";
+  planDraft = current;
+  planDraftDirty = true;
+  renderPlan();
+  toast("Ultimo punto quitado del borrador");
+}
+
+function calculatePlanMetrics(points, previous) {
+  let distanceKm = 0;
+  for (let index = 1; index < points.length; index += 1) {
+    distanceKm += haversineKm(points[index - 1], points[index]);
+  }
+  const roundedDistance = Math.round(distanceKm * 100) / 100;
+  return {
+    ...previous,
+    distanceKm: roundedDistance,
+    estimatedMinutes: Math.max(1, Math.round((roundedDistance / 4) * 60))
+  };
+}
+
+function haversineKm(left, right) {
+  const radiusKm = 6371.0088;
+  const toRad = (value) => Number(value) * Math.PI / 180;
+  const lat1 = toRad(left.lat);
+  const lat2 = toRad(right.lat);
+  const deltaLat = lat2 - lat1;
+  const deltaLon = toRad(right.lon) - toRad(left.lon);
+  const a = Math.sin(deltaLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(deltaLon / 2) ** 2;
+  return 2 * radiusKm * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function updatePlanEditState() {
+  setText("plan-edit-state", planAddMode ? "TOQUE MAPA" : planDraftDirty ? "CAMBIOS SIN GUARDAR" : "EDICION OFF");
+  const button = document.getElementById("plan-add-mode");
+  button.classList.toggle("is-active", planAddMode);
+  button.textContent = planAddMode ? "Cancelar punto" : "Agregar en mapa";
+  document.querySelector(".plan-map")?.classList.toggle("is-editing", planAddMode);
+}
+
+async function syncPlanOfflineMap() {
+  if (planMapSyncInFlight) return planMapSyncInFlight;
+  planMapSyncInFlight = performPlanOfflineMapSync();
+  try {
+    return await planMapSyncInFlight;
+  } finally {
+    planMapSyncInFlight = null;
+  }
+}
+
+async function performPlanOfflineMapSync() {
+  const maps = state.maps;
+  const ready = Boolean(maps?.offlineReady && maps?.activeMap?.type === "PMTILES");
+  const fallback = document.getElementById("plan-map-fallback");
+  if (!ready) {
+    planOfflineMap.destroy();
+    fallback?.classList.add("is-visible");
+    setPlanMapHealth(false, "SIN MAPA OFFLINE");
+    return false;
+  }
+  setText("plan-map-mode", "CARGANDO PMTILES");
+  setText("plan-map-health", "MAPA: CARGANDO");
+  const result = await planOfflineMap.load(maps);
+  if (!result.ok) {
+    fallback?.classList.add("is-visible");
+    setPlanMapHealth(false, `ERROR: ${result.reason ?? "carga"}`);
+    return false;
+  }
+  fallback?.classList.remove("is-visible");
+  setPlanMapHealth(true, "PMTILES OPERATIVO");
+  planOfflineMap.renderPlan(activePlan());
+  planOfflineMap.updateOperator(locationState.current);
+  requestAnimationFrame(() => planOfflineMap.fitPlan(activePlan()));
+  return true;
+}
+
+function setPlanMapHealth(ok, detail) {
+  setText("plan-map-mode", ok ? "MAPA REAL" : "FALLBACK");
+  setText("plan-map-health", `MAPA: ${detail}`);
+  setText("plan-map-validation", ok ? "REAL_UNVERIFIED" : "ERROR");
+  setText("plan-offline-validation", ok ? "PMTILES ACTIVO" : "NO DISPONIBLE");
+  document.getElementById("plan-map-validation-row")?.classList.toggle("ok", ok);
+  document.getElementById("plan-map-validation-row")?.classList.toggle("bad", !ok);
+  document.getElementById("plan-offline-validation-row")?.classList.toggle("ok", ok);
+  document.getElementById("plan-offline-validation-row")?.classList.toggle("bad", !ok);
+  updatePlanEditState();
 }
 
 async function validateMissionPlan() {
@@ -689,12 +1331,22 @@ function createDemoMapAdapter(mapId) {
     render(records) {
       const map = document.getElementById(mapId);
       if (!map) return;
-      map.querySelectorAll(".map-point,.map-label").forEach((node) => node.remove());
-      const bounds = mapBounds(records);
+      map.querySelectorAll(".map-point,.map-label,.geojson-layer,.geojson-label").forEach((node) => node.remove());
+      const operatorRecord = locationState.current ? [{
+        label: "Operador GPS real",
+        type: "GPS",
+        source: "browser-gps",
+        lat: locationState.current.lat,
+        lon: locationState.current.lon
+      }] : [];
+      const operational = operationalGeoJsonCache;
+      const prepared = state.maps?.activePreparedMap ?? state.maps?.preparedMaps?.[0] ?? null;
+      const bounds = operational?.bbox ?? prepared?.bbox ?? mapBounds([...records, ...operatorRecord]);
       setText("map-lat-north", `LAT ${formatCoord(bounds.north)}`);
       setText("map-lat-south", `LAT ${formatCoord(bounds.south)}`);
       setText("map-lon-west", `LON ${formatCoord(bounds.west)}`);
       setText("map-lon-east", `LON ${formatCoord(bounds.east)}`);
+      renderOperationalGeoJson(map, bounds, operational);
       for (const record of records) {
         const point = document.createElement("div");
         point.className = `map-point ${mapPointClass(record)}`;
@@ -709,8 +1361,133 @@ function createDemoMapAdapter(mapId) {
         label.style.top = `${y}%`;
         map.append(point, label);
       }
+      renderOperatorOverlay(map, bounds);
     }
   };
+}
+
+async function loadOperationalGeoJson(maps) {
+  const url = maps?.operationalGeoJson?.url;
+  if (!url) {
+    operationalGeoJsonCache = null;
+    operationalGeoJsonUrl = "";
+    return;
+  }
+  if (operationalGeoJsonCache && operationalGeoJsonUrl === url) return;
+  try {
+    const data = await loadJson(url);
+    operationalGeoJsonCache = {
+      ...data,
+      bbox: geoJsonBounds(data)
+    };
+    operationalGeoJsonUrl = url;
+  } catch (error) {
+    console.warn("TRILYNK operational GeoJSON unavailable", error);
+    operationalGeoJsonCache = null;
+  }
+}
+
+function renderOperationalGeoJson(map, bounds, collection) {
+  if (!collection?.features?.length) return;
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.classList.add("geojson-layer");
+  svg.setAttribute("viewBox", "0 0 1000 1000");
+  svg.setAttribute("preserveAspectRatio", "none");
+  for (const feature of collection.features) {
+    const geometry = feature.geometry ?? {};
+    if (geometry.type === "LineString") {
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", svgPathForLine(geometry.coordinates, bounds));
+      path.setAttribute("class", `geojson-line ${geoLayerClass(feature)}`);
+      svg.append(path);
+    } else if (geometry.type === "Polygon") {
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", svgPathForLine(geometry.coordinates[0], bounds, true));
+      path.setAttribute("class", `geojson-polygon ${geoLayerClass(feature)}`);
+      svg.append(path);
+    } else if (geometry.type === "Point") {
+      const [lon, lat] = geometry.coordinates;
+      const projected = projectToMap({ lat, lon }, bounds);
+      const marker = document.createElement("div");
+      marker.className = `geojson-label ${geoLayerClass(feature)}`;
+      marker.style.left = `${projected.x}%`;
+      marker.style.top = `${projected.y}%`;
+      marker.textContent = feature.properties?.name ?? feature.properties?.layer ?? "POI";
+      map.append(marker);
+    }
+  }
+  map.append(svg);
+}
+
+function svgPathForLine(coordinates = [], bounds, close = false) {
+  const commands = coordinates.map(([lon, lat], index) => {
+    const point = projectToSvg({ lat, lon }, bounds);
+    return `${index === 0 ? "M" : "L"} ${point.x} ${point.y}`;
+  });
+  return `${commands.join(" ")}${close ? " Z" : ""}`;
+}
+
+function projectToSvg(location, bounds) {
+  return {
+    x: Math.round(normalizeCoord(location.lon, bounds.west, bounds.east) * 1000),
+    y: Math.round((1 - normalizeCoord(location.lat, bounds.south, bounds.north)) * 1000)
+  };
+}
+
+function projectToMap(location, bounds) {
+  return {
+    x: normalizeCoord(location.lon, bounds.west, bounds.east) * 100,
+    y: (1 - normalizeCoord(location.lat, bounds.south, bounds.north)) * 100
+  };
+}
+
+function geoLayerClass(feature) {
+  return `layer-${String(feature.properties?.layer ?? "poi").replace(/[^a-z0-9_-]/gi, "-").toLowerCase()}`;
+}
+
+function geoJsonBounds(collection) {
+  const coords = [];
+  for (const feature of collection.features ?? []) {
+    collectCoordinates(feature.geometry, coords);
+  }
+  const lons = coords.map(([lon]) => Number(lon)).filter(Number.isFinite);
+  const lats = coords.map(([, lat]) => Number(lat)).filter(Number.isFinite);
+  if (!lons.length || !lats.length) return null;
+  return paddedBounds(Math.min(...lats), Math.max(...lats), Math.min(...lons), Math.max(...lons));
+}
+
+function collectCoordinates(geometry, output) {
+  if (!geometry) return;
+  if (geometry.type === "Point") {
+    output.push(geometry.coordinates);
+  } else if (geometry.type === "LineString") {
+    output.push(...geometry.coordinates);
+  } else if (geometry.type === "Polygon") {
+    for (const ring of geometry.coordinates) output.push(...ring);
+  }
+}
+
+function renderOperatorOverlay(map, bounds) {
+  const marker = document.getElementById("operator-position");
+  const accuracy = document.getElementById("operator-accuracy");
+  if (!marker || !accuracy) return;
+  if (!locationState.current) {
+    marker.classList.add("is-hidden");
+    accuracy.classList.add("is-hidden");
+    return;
+  }
+  const x = normalizeCoord(locationState.current.lon, bounds.west, bounds.east) * 100;
+  const y = (1 - normalizeCoord(locationState.current.lat, bounds.south, bounds.north)) * 100;
+  marker.style.left = `${x}%`;
+  marker.style.top = `${y}%`;
+  marker.classList.remove("is-hidden");
+  const precision = Math.max(34, Math.min(180, Number(locationState.current.accuracy ?? 35) * 0.9));
+  accuracy.style.left = `${x}%`;
+  accuracy.style.top = `${y}%`;
+  accuracy.style.width = `${precision}px`;
+  accuracy.style.height = `${precision}px`;
+  accuracy.classList.remove("is-hidden");
+  map.dataset.operatorSource = "browser-gps";
 }
 
 function mapBounds(records) {
@@ -786,6 +1563,57 @@ function renderEvents() {
       <div>Prioridad: ${escapeHtml(entry.priority ?? "--")}</div>
     </div>
   `);
+}
+
+function renderAuditConsole() {
+  const audit = state.securityAudit ?? {};
+  const integrity = audit.integrity ?? {};
+  const summary = audit.summary ?? {};
+  setText("audit-chain-state", integrity.ok ? "INTEGRA" : "FALLO");
+  setText("audit-entry-count", String(summary.total ?? integrity.entries ?? "--"));
+  setText("audit-critical-count", String(summary.critical ?? "--"));
+  setText("audit-warning-count", String(summary.warning ?? "--"));
+  setText("audit-last-hash", String(integrity.lastHash ?? "--").slice(0, 18));
+  const latestCritical = summary.latestCritical;
+  setText("audit-critical-alert", latestCritical
+    ? `CRITICA: ${latestCritical.event} / ${latestCritical.reason ?? latestCritical.actor ?? "--"} / ${formatMissionTime(latestCritical.at)}`
+    : "Sin alertas criticas recientes");
+  renderAuditEventOptions(summary.events ?? []);
+  renderItemList("audit-console-list", audit.entries ?? [], (entry) => `
+    <div class="audit-entry ${entry.severity?.toLowerCase() ?? "info"}">
+      <div class="item-head">
+        <strong>${escapeHtml(entry.event ?? "--")}</strong>
+        <span class="badge ${entry.severity === "CRITICAL" ? "bad" : entry.severity === "WARNING" ? "warn" : "ok"}">${escapeHtml(entry.severity ?? "INFO")}</span>
+      </div>
+      <div>${escapeHtml(entry.actor ?? entry.username ?? entry.method ?? "--")} ${escapeHtml(entry.path ?? entry.packageName ?? entry.reason ?? "")}</div>
+      <small>${escapeHtml(entry.at ?? "--")} / hash ${escapeHtml(String(entry.hash ?? "--").slice(0, 18))} / prev ${escapeHtml(String(entry.previousHash ?? "--").slice(0, 18))}</small>
+    </div>
+  `);
+}
+
+function renderAuditEventOptions(events) {
+  const select = document.getElementById("audit-event-filter");
+  if (!select) return;
+  const current = select.value;
+  const options = ['<option value="">Todos los eventos</option>']
+    .concat(events.map((event) => `<option value="${escapeHtml(event)}">${escapeHtml(event)}</option>`));
+  select.innerHTML = options.join("");
+  select.value = events.includes(current) ? current : "";
+}
+
+async function refreshAuditConsole() {
+  const event = document.getElementById("audit-event-filter").value;
+  const severity = document.getElementById("audit-severity-filter").value;
+  const params = new URLSearchParams({ limit: "160" });
+  if (event) params.set("event", event);
+  if (severity) params.set("severity", severity);
+  state.securityAudit = await loadJson(`${endpoints.securityAudit}?${params.toString()}`);
+  renderAuditConsole();
+  toast("Auditoria filtrada");
+}
+
+function exportAuditLog() {
+  window.open(endpoints.securityAuditExport, "_blank", "noopener");
 }
 
 function renderFacts(id, facts) {
@@ -995,25 +1823,231 @@ async function addMissionRecord(event) {
   await refresh();
 }
 
-async function addBrowserGpsRecord() {
+async function activateGpsReal() {
+  locationState.support = "geolocation" in navigator ? "SOPORTADO" : "NO SOPORTADO";
+  locationState.secureContext = window.isSecureContext ? "SEGURO" : "NO SEGURO";
   if (!navigator.geolocation) {
-    toast("GPS del navegador no disponible");
+    locationState.mode = "NO_DISPONIBLE";
+    locationState.permission = "NO SOPORTADO";
+    locationState.source = "unavailable";
+    locationState.lastError = "navigator.geolocation ausente";
+    await auditLocation("gps_not_supported", { reason: "navigator.geolocation ausente" });
+    renderLocationStatus();
+    toast("GPS del navegador no disponible en este equipo");
     return;
   }
-  navigator.geolocation.getCurrentPosition(async (position) => {
-    await postJson("/v1/mission/records", {
-      label: "GPS navegador",
+  if (!window.isSecureContext) {
+    locationState.mode = "NO_DISPONIBLE";
+    locationState.permission = "BLOQUEADO";
+    locationState.lastError = "contexto no seguro";
+    await auditLocation("gps_insecure_context", { reason: "window.isSecureContext=false" });
+    renderLocationStatus();
+    toast("GPS bloqueado: el navegador exige contexto seguro. Usa http://127.0.0.1 o HTTPS.");
+    return;
+  }
+  locationState.mode = "SOLICITANDO";
+  locationState.source = "browser-gps";
+  locationState.lastError = "esperando lectura del navegador";
+  renderLocationStatus();
+  await updateGeoPermission();
+  if (locationState.watchId != null) {
+    toast("GPS real ya esta activo");
+    return;
+  }
+  navigator.geolocation.getCurrentPosition(handleGpsPosition, handleGpsError, {
+    enableHighAccuracy: true,
+    maximumAge: 0,
+    timeout: 12000
+  });
+  await auditLocation("gps_activation_requested", { permission: locationState.permission });
+  locationState.watchId = navigator.geolocation.watchPosition(handleGpsPosition, handleGpsError, {
+    enableHighAccuracy: true,
+    maximumAge: 3000,
+    timeout: 10000
+  });
+  toast("GPS real solicitado. Autoriza ubicacion si el navegador lo pide.");
+}
+
+async function updateGeoPermission() {
+  if (!navigator.permissions?.query) {
+    locationState.permission = "CONSULTA NO DISPONIBLE";
+    return;
+  }
+  try {
+    const result = await navigator.permissions.query({ name: "geolocation" });
+    locationState.permission = result.state.toUpperCase();
+  } catch {
+    locationState.permission = "PENDIENTE";
+  }
+}
+
+function handleGpsPosition(position) {
+  locationState.mode = "GPS_REAL";
+  locationState.permission = "GRANTED";
+  locationState.source = "browser-gps";
+  locationState.lastError = "--";
+  locationState.current = {
+    lat: position.coords.latitude,
+    lon: position.coords.longitude,
+    accuracy: position.coords.accuracy,
+    altitude: position.coords.altitude,
+    heading: position.coords.heading,
+    speed: position.coords.speed,
+    timestamp: new Date(position.timestamp).toISOString(),
+    source: "browser-gps"
+  };
+  renderLocationStatus();
+  mapAdapter.render(state.mission?.records ?? []);
+  offlineMap.updateOperator(locationState.current);
+  if (locationState.follow) {
+    centerOnOperator({ silent: true });
+  }
+}
+
+async function handleGpsError(error) {
+  locationState.mode = "NO_DISPONIBLE";
+  locationState.source = "unavailable";
+  locationState.permission = error.code === error.PERMISSION_DENIED ? "DENIED" : locationState.permission;
+  locationState.lastError = gpsErrorLabel(error);
+  const event = error.code === error.PERMISSION_DENIED ? "gps_permission_denied" : "gps_error";
+  await auditLocation(event, { reason: error.message, permission: locationState.permission });
+  renderLocationStatus();
+  toast(error.code === error.PERMISSION_DENIED ? "Permiso GPS denegado" : `No se pudo obtener GPS real: ${locationState.lastError}`);
+}
+
+async function diagnoseGps() {
+  locationState.support = "geolocation" in navigator ? "SOPORTADO" : "NO SOPORTADO";
+  locationState.secureContext = window.isSecureContext ? "SEGURO" : "NO SEGURO";
+  await updateGeoPermission();
+  const details = [
+    `secure=${locationState.secureContext}`,
+    `api=${locationState.support}`,
+    `permiso=${locationState.permission}`,
+    `origen=${window.location.origin}`,
+    `error=${locationState.lastError}`
+  ].join(" / ");
+  locationState.lastError = details;
+  await auditLocation("gps_diagnostic_requested", { reason: details });
+  renderLocationStatus();
+  toast(details);
+}
+
+function gpsErrorLabel(error) {
+  if (!error) return "error desconocido";
+  if (error.code === error.PERMISSION_DENIED) return "permiso denegado";
+  if (error.code === error.POSITION_UNAVAILABLE) return "posicion no disponible en Windows/dispositivo";
+  if (error.code === error.TIMEOUT) return "timeout sin lectura GPS";
+  return error.message || "error GPS desconocido";
+}
+
+function centerOnOperator({ silent = false } = {}) {
+  if (!locationState.current) {
+    if (!silent) toast("No hay ubicacion GPS real para centrar");
+    return;
+  }
+  if (!offlineMap.center(locationState.current)) {
+    mapAdapter.render([...(state.mission?.records ?? []), {
+      label: "Operador",
       type: "GPS",
-      lat: position.coords.latitude,
-      lon: position.coords.longitude,
       source: "browser-gps",
-      note: `precision ${Math.round(position.coords.accuracy)} m`
-    });
-    toast("GPS del navegador registrado");
-    await refresh();
-  }, () => {
-    toast("No se pudo obtener GPS del navegador");
-  }, { enableHighAccuracy: true, timeout: 6000 });
+      lat: locationState.current.lat,
+      lon: locationState.current.lon
+    }]);
+  }
+  if (!silent) toast("Mapa centrado en operador sobre fallback demo");
+}
+
+function toggleGpsFollow() {
+  locationState.follow = !locationState.follow;
+  setText("gps-follow-state", locationState.follow ? "ON" : "OFF");
+  toast(locationState.follow ? "Seguimiento de operador activado" : "Seguimiento de operador detenido");
+  if (locationState.follow) centerOnOperator({ silent: true });
+}
+
+async function registerCurrentGps() {
+  if (!locationState.current) {
+    toast("Activa GPS real antes de registrar punto");
+    return;
+  }
+  const response = await postJson(endpoints.locationRecord, {
+    label: "GPS operador",
+    lat: locationState.current.lat,
+    lon: locationState.current.lon,
+    accuracy: locationState.current.accuracy,
+    timestamp: locationState.current.timestamp,
+    source: "browser-gps",
+    permission: locationState.permission
+  });
+  toast(response.ok ? "Punto GPS real registrado" : `GPS rechazado: ${response.error}`);
+  await refresh();
+}
+
+async function auditLocation(event, extra = {}) {
+  if (!csrfToken) return;
+  await postJson(endpoints.locationAudit, {
+    event,
+    mode: locationState.mode,
+    source: locationState.source,
+    permission: locationState.permission,
+    ...extra
+  });
+}
+
+async function auditMapEvent(event, extra = {}) {
+  if (!csrfToken) return;
+  await postJson(endpoints.locationAudit, {
+    event,
+    mode: state.maps?.mode,
+    source: state.maps?.activeMap?.name ?? "none",
+    ...extra
+  });
+}
+
+async function prepareCurrentOfflineMap() {
+  const location = locationState.current ?? state.location?.latest ?? { lat: -34.6037, lon: -58.3816 };
+  if (!currentSession?.permissions?.includes("mission:configure")) {
+    toast("Preparar mapas requiere supervisor/admin");
+    return;
+  }
+  const name = window.prompt("Nombre de la zona offline", "sector-operativo-trilynk");
+  if (!name) return;
+  const radius = Number(window.prompt("Radio de cobertura en km", "10"));
+  if (!Number.isFinite(radius) || radius <= 0) {
+    toast("Radio invalido");
+    return;
+  }
+  const response = await postJson(endpoints.mapsPrepare, {
+    name,
+    center: {
+      lat: location.lat,
+      lon: location.lon
+    },
+    radiusKm: radius,
+    minZoom: 6,
+    maxZoom: 14,
+    layers: [
+      "base",
+      "roads",
+      "water",
+      "buildings",
+      "poi",
+      "boundaries",
+      "mission_boundaries",
+      "waypoints",
+      "coverage_zones",
+      "hazards",
+      "sos",
+      "gps_records",
+      "mission_route",
+      "operator_position"
+    ]
+  });
+  if (!response.ok) {
+    toast(`Mapa offline rechazado: ${response.error}`);
+    return;
+  }
+  toast(`Zona preparada: ${response.plan.fileName}. Falta generar/colocar PMTiles.`);
+  await refresh();
 }
 
 async function moveAir(event) {
@@ -1057,49 +2091,155 @@ async function testForbiddenAirCommand() {
 }
 
 async function postJson(url, body, { method = "POST" } = {}) {
-  const response = await fetch(url, {
-    method,
-    headers: {
-      "content-type": "application/json",
-      ...(csrfToken ? { "x-csrf-token": csrfToken } : {})
-    },
-    body: JSON.stringify(body)
-  });
-  if (response.status === 401) {
-    clearSession();
-    toast("Sesion expirada");
+  try {
+    const response = await fetch(url, {
+      method,
+      headers: {
+        "content-type": "application/json",
+        ...(csrfToken ? { "x-csrf-token": csrfToken } : {})
+      },
+      body: JSON.stringify(body)
+    });
+    if (response.status === 401) {
+      handleSessionExpired(false);
+      return { error: "auth_required" };
+    }
+    if (response.status === 403) {
+      toast("Accion bloqueada por seguridad o rol");
+    }
+    if (response.status === 423) {
+      toast("Modo mision cerrada activo");
+    }
+    if (response.status === 429) {
+      toast("Demasiadas solicitudes. Reintentando de forma controlada.");
+      return { error: "rate_limited" };
+    }
+    return await response.json();
+  } catch (error) {
+    toast("Servidor local temporalmente no disponible");
+    return { error: "network_error", detail: error.message };
   }
-  if (response.status === 403) {
-    toast("Accion bloqueada por seguridad o rol");
-  }
-  if (response.status === 423) {
-    toast("Modo mision cerrada activo");
-  }
-  return response.json();
 }
 
 async function login(event) {
   event.preventDefault();
   const form = new FormData(event.currentTarget);
-  const response = await fetch(endpoints.login, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      username: form.get("username"),
-      passphrase: form.get("passphrase")
-    })
-  });
-  const body = await response.json();
-  if (!response.ok) {
-    toast("Credenciales locales invalidas");
-    return;
+  const button = event.currentTarget.querySelector("button[type='submit']");
+  button.disabled = true;
+  button.textContent = "Verificando...";
+  try {
+    const response = await fetch(endpoints.login, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        username: form.get("username"),
+        passphrase: form.get("passphrase")
+      })
+    });
+    const body = await response.json();
+    if (!response.ok) {
+      const detail = body.lockedUntil ? ` hasta ${formatTime(body.lockedUntil)}` : "";
+      setLoginStatus(loginErrorText(body.error, detail));
+      toast(loginErrorText(body.error, detail));
+      return;
+    }
+    setSession(body.session);
+    event.currentTarget.reset();
+    hideLogin();
+    setLoginStatus("");
+    toast("Sesion iniciada");
+    await refresh();
+    scheduleAutoRefresh();
+  } catch (error) {
+    setLoginStatus(`Login no disponible: ${error.message}`);
+    toast("Login no disponible. Revise servidor local.");
+  } finally {
+    button.disabled = false;
+    button.textContent = "Iniciar sesion";
   }
-  setSession(body.session);
-  event.currentTarget.reset();
-  hideLogin();
-  toast("Sesion iniciada");
-  await refresh();
-  scheduleAutoRefresh();
+}
+
+function loginErrorText(error, detail = "") {
+  if (error === "operator_locked") return `Operador bloqueado temporalmente${detail}`;
+  if (error === "invalid_credentials") return "Usuario o clave local incorrectos";
+  if (error === "auth_required") return "Sesion requerida";
+  return `Login rechazado: ${error ?? "error desconocido"}`;
+}
+
+function setLoginStatus(message) {
+  const target = document.getElementById("login-status");
+  if (target) target.textContent = message;
+}
+
+function createOfflineMapGuard({ containerId = "offline-map-layer", onMapClick = null } = {}) {
+  let runtime = null;
+  let importFailure = "";
+  const fallback = {
+    async load() {
+      if (runtime) return runtime.load(...arguments);
+      if (importFailure) return { ok: false, reason: importFailure };
+      try {
+        const module = await import("./offline-map.js?v=gate-plan-real-5");
+        runtime = module.createOfflineMapRuntime({
+          containerId,
+          onEvent: auditMapEvent,
+          onMapClick
+        });
+        return runtime.load(...arguments);
+      } catch (error) {
+        console.warn("TRILYNK offline map disabled", error);
+        importFailure = error.message;
+        await auditMapEvent("offline_map_module_failed", { reason: error.message });
+        return { ok: false, reason: error.message };
+      }
+    },
+    updateOperator(location) {
+      runtime?.updateOperator(location);
+    },
+    center(location) {
+      return runtime?.center(location) ?? false;
+    },
+    zoomIn() {
+      return runtime?.zoomIn() ?? false;
+    },
+    zoomOut() {
+      return runtime?.zoomOut() ?? false;
+    },
+    renderRecords(records) {
+      runtime?.renderRecords(records);
+    },
+    renderPlan(plan) {
+      runtime?.renderPlan(plan);
+    },
+    fitPlan(plan) {
+      return runtime?.fitPlan(plan) ?? false;
+    },
+    setPlanLayerVisibility(layer, visible) {
+      return runtime?.setPlanLayerVisibility(layer, visible) ?? false;
+    },
+    isActive() {
+      return runtime?.isActive() ?? false;
+    },
+    diagnostics() {
+      return runtime?.diagnostics() ?? {
+        active: false,
+        loaded: false,
+        renderer: "DEMO",
+        source: "NONE",
+        mapName: null,
+        lastError: importFailure,
+        webgl: null,
+        mapLibreSupported: null,
+        secureContext: window.isSecureContext,
+        browser: "--",
+        container: null
+      };
+    },
+    destroy() {
+      runtime?.destroy();
+    }
+  };
+  return fallback;
 }
 
 async function logout() {
@@ -1119,6 +2259,14 @@ function setSession(session) {
 function clearSession() {
   currentSession = null;
   csrfToken = "";
+  state = {};
+  serverMapDiagnostics = null;
+  offlineMap.destroy();
+  planOfflineMap.destroy();
+  if (refreshTimer) {
+    clearInterval(refreshTimer);
+    refreshTimer = null;
+  }
   showLogin();
   renderSession();
 }
@@ -1401,8 +2549,9 @@ async function applyOperationRetention() {
 }
 
 function showView(name) {
+  currentView = name;
   const titles = {
-    overview: ["OPERACION CONDOR 01", "Mapa operativo local - DEMO"],
+    overview: ["OPERACION CONDOR 01", "Mapa operativo local"],
     operations: ["COMUNICACIONES", "Canales, mensajes, PTT y senalizacion multimedia."],
     air: ["CONTROL DE DRONES", "Telemetria y comandos de simulacion."],
     logs: ["EVENTOS", "Registro local y cola de salida."],
@@ -1426,6 +2575,9 @@ function showView(name) {
     document.querySelectorAll(".touch-keyboard[open]").forEach((keyboard) => {
       keyboard.removeAttribute("open");
     });
+  }
+  if (name === "plan" && currentSession) {
+    requestAnimationFrame(() => syncPlanOfflineMap());
   }
 }
 

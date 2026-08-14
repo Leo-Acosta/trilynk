@@ -13,6 +13,8 @@ import { MissionConfigStore } from "./mission-config-store.js";
 import { MissionPlanStore, planToCot } from "./mission-plan-store.js";
 import { createOperationExport, verifyOperationExport } from "./operation-export.js";
 import { listModules } from "./module-registry.js";
+import { normalizeLocationRecord, summarizeLocationStatus } from "./location-domain.js";
+import { listOfflineMapMetadata, writeOfflineMapPreparation } from "./offline-map-planner.js";
 import { SecurityAuditLog } from "./security-audit.js";
 import { LocalFirewall, securityHeaders } from "./security-firewall.js";
 import { expiredSessionCookie, LocalAuthService, permissionsFor, sessionCookie } from "./auth.js";
@@ -41,7 +43,8 @@ export function createApp({
   authService = new LocalAuthService(),
   authRequired = false,
   operationExportDir = `${process.cwd()}/data/exports`,
-  operationExportRetention = DEFAULT_OPERATION_EXPORT_RETENTION
+  operationExportRetention = DEFAULT_OPERATION_EXPORT_RETENTION,
+  mapsDir = `${process.cwd()}/data/maps`
 }) {
   return http.createServer(async (req, res) => {
     try {
@@ -64,7 +67,8 @@ export function createApp({
         authService,
         authRequired,
         operationExportDir,
-        operationExportRetention
+        operationExportRetention,
+        mapsDir
       });
     } catch (error) {
       sendJson(res, 500, { error: "internal_error", detail: error.message });
@@ -91,7 +95,8 @@ async function route({
   authService,
   authRequired,
   operationExportDir,
-  operationExportRetention
+  operationExportRetention,
+  mapsDir
 }) {
   const retentionPolicy = normalizeRetentionPolicy(operationExportRetention);
   const url = new URL(req.url ?? "/", "http://localhost");
@@ -112,6 +117,11 @@ async function route({
     })) {
       return;
     }
+  }
+
+  if (req.method === "GET" && url.pathname.startsWith("/vendor/")) {
+    const served = await serveVendorAsset({ reqPath: url.pathname, res });
+    if (served) return;
   }
 
   if (req.method === "GET" && url.pathname === "/health") {
@@ -186,10 +196,153 @@ async function route({
     return;
   }
 
+  if (req.method === "GET" && url.pathname === "/v1/system/health") {
+    const permission = requirePermission(authService, auth.session, "security:view");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const events = await store.listEvents();
+    const outbox = await store.listOutbox();
+    const exports = await listOperationExports(operationExportDir, retentionPolicy);
+    const payload = buildSystemHealth({
+      nodeId,
+      auth,
+      events,
+      outbox,
+      chat: chatStore.list({}),
+      missionRecords: missionStore.list({}),
+      media: mediaStore.list(),
+      air: airSimulator.snapshot(),
+      missionConfig: missionConfigStore.get(),
+      missionPlan: missionPlanStore.get(),
+      securityAudit,
+      firewall,
+      securityControl,
+      exports,
+      retentionPolicy
+    });
+    sendJson(res, 200, payload);
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/v1/security/audit") {
+    const permission = requirePermission(authService, auth.session, "audit:view");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const limit = Number.parseInt(url.searchParams.get("limit") ?? "120", 10);
+    const event = url.searchParams.get("event") || undefined;
+    const severity = url.searchParams.get("severity") || undefined;
+    sendJson(res, 200, {
+      generatedAt: new Date().toISOString(),
+      integrity: securityAudit.verifyChain(),
+      summary: securityAudit.summary(),
+      filters: { event: event ?? "ALL", severity: severity ?? "ALL", limit },
+      entries: securityAudit.query({ event, severity, limit })
+    });
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/v1/security/audit/export") {
+    const permission = requirePermission(authService, auth.session, "audit:view");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const payload = {
+      product: "TRILYNK Security Audit Export",
+      generatedAt: new Date().toISOString(),
+      generatedBy: auth.session.username,
+      integrity: securityAudit.verifyChain(),
+      summary: securityAudit.summary(),
+      entries: securityAudit.query({ limit: 500 })
+    };
+    await sendJsonDownload(res, payload, `trilynk-audit-${Date.now()}.json`);
+    return;
+  }
+
   if (req.method === "GET" && url.pathname === "/v1/modules/status") {
     const permission = requirePermission(authService, auth.session, "security:view");
     if (!permission.ok) return sendJson(res, permission.statusCode, permission);
     sendJson(res, 200, listModules());
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/v1/maps/status") {
+    const permission = requirePermission(authService, auth.session, "mission:view");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    sendJson(res, 200, await buildMapsStatus(mapsDir));
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/v1/maps/diagnostics") {
+    const permission = requirePermission(authService, auth.session, "operators:admin");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    sendJson(res, 200, await buildMapsDiagnostics(mapsDir));
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/maps/prepare") {
+    const permission = requirePermission(authService, auth.session, "mission:configure");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    if (securityControl.status().missionMode === "LOCKED_DOWN") {
+      return sendJson(res, 423, { error: "mission_locked_down" });
+    }
+    try {
+      const request = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
+      const result = await writeOfflineMapPreparation({ mapsDir, request });
+      const audit = securityAudit.record({
+        event: "offline_map_zone_prepared",
+        actor: auth.session.username,
+        map: result.plan.fileName,
+        riskLevel: result.plan.estimated.riskLevel,
+        areaKm2: result.plan.estimated.areaKm2,
+        pmtilesExists: result.files.pmtilesExists
+      });
+      sendJson(res, 202, { ...result, auditHash: audit.hash });
+    } catch (error) {
+      const audit = securityAudit.record({
+        event: "offline_map_prepare_rejected",
+        actor: auth.session.username,
+        reason: error.message
+      });
+      sendJson(res, 422, { ok: false, error: error.message, auditHash: audit.hash });
+    }
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname.match(/^\/v1\/maps\/files\/[^/]+$/)) {
+    const permission = requirePermission(authService, auth.session, "mission:view");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const fileName = decodeURIComponent(url.pathname.split("/").pop());
+    const resolved = resolveMapFile({ mapsDir, fileName, allowedExtensions: [".pmtiles"] });
+    if (!resolved.ok) {
+      sendJson(res, resolved.statusCode, { error: resolved.error });
+      return;
+    }
+    await sendMapFile({ req, res, filePath: resolved.filePath, fileName: resolved.fileName });
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname.match(/^\/v1\/maps\/operational-geojson\/[^/]+$/)) {
+    const permission = requirePermission(authService, auth.session, "mission:view");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const fileName = decodeURIComponent(url.pathname.split("/").pop());
+    const resolved = resolveMapFile({ mapsDir, fileName, allowedExtensions: [".geojson", ".json"] });
+    if (!resolved.ok) {
+      sendJson(res, resolved.statusCode, { error: resolved.error });
+      return;
+    }
+    const body = await fs.readFile(resolved.filePath, "utf8");
+    res.writeHead(200, {
+      "content-type": "application/geo+json; charset=utf-8",
+      "cache-control": "no-store",
+      ...securityHeaders()
+    });
+    res.end(body);
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/v1/location/status") {
+    const permission = requirePermission(authService, auth.session, "mission:view");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    sendJson(res, 200, {
+      generatedAt: new Date().toISOString(),
+      ...summarizeLocationStatus(missionStore.list({ type: "GPS" }))
+    });
     return;
   }
 
@@ -694,6 +847,67 @@ async function route({
     return;
   }
 
+  if (req.method === "POST" && url.pathname === "/v1/location/records") {
+    const permission = requirePermission(authService, auth.session, "mission:write");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    if (securityControl.status().missionMode === "LOCKED_DOWN") {
+      return sendJson(res, 423, { error: "mission_locked_down", allowedRecordType: "GPS" });
+    }
+    try {
+      const request = normalizeLocationRecord(JSON.parse(await readBody(req, maxBodyBytes) || "{}"));
+      const record = missionStore.add(request);
+      const audit = securityAudit.record({
+        event: record.source === "browser-gps" ? "gps_real_recorded" : "gps_demo_recorded",
+        actor: auth.session.username,
+        lat: record.lat,
+        lon: record.lon,
+        source: record.source,
+        accuracy: request.accuracy
+      });
+      sendJson(res, 202, { ok: true, record, auditHash: audit.hash });
+    } catch (error) {
+      securityAudit.record({
+        event: "gps_record_rejected",
+        actor: auth.session.username,
+        reason: error.message
+      });
+      sendJson(res, 422, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/location/audit") {
+    const permission = requirePermission(authService, auth.session, "mission:view");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const body = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
+    const entry = securityAudit.record({
+      event: body.event ?? "gps_event",
+      actor: auth.session.username,
+      source: body.source,
+      permission: body.permission,
+      reason: body.reason,
+      mode: body.mode
+    });
+    sendJson(res, 202, { ok: true, auditHash: entry.hash });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/compass/audit") {
+    const permission = requirePermission(authService, auth.session, "security:view");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const body = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
+    const entry = securityAudit.record({
+      event: body.event ?? "compass_event",
+      actor: auth.session.username,
+      mode: body.mode,
+      heading: body.heading,
+      source: body.source,
+      north: body.north
+    });
+    sendJson(res, 202, { ok: true, auditHash: entry.hash });
+    return;
+  }
+
   if (req.method === "GET" && url.pathname === "/v1/air/status") {
     sendJson(res, 200, airSimulator.status());
     return;
@@ -886,6 +1100,281 @@ function sendJson(res, statusCode, body, extraHeaders = {}) {
   res.end(`${JSON.stringify(body)}\n`);
 }
 
+async function buildMapsStatus(mapsDir) {
+  const resolved = path.resolve(mapsDir);
+  const supportedExtensions = new Set([".pmtiles", ".mbtiles", ".geojson", ".json"]);
+  let entries = [];
+  let manifest = null;
+  let manifestStatus = "NO_MANIFEST";
+  let preparedMaps = [];
+  try {
+    entries = await fs.readdir(resolved, { withFileTypes: true });
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return {
+      generatedAt: new Date().toISOString(),
+      mode: "MAPA_DEMO",
+      renderer: "DEMO_FALLBACK_NO_MAPLIBRE",
+      offlineReady: false,
+      mapsDir: resolved,
+      activeMap: null,
+      files: [],
+      preparedMaps: [],
+      manifestStatus: "DIRECTORY_MISSING",
+      warnings: ["MAPA OFFLINE NO CARGADO", "CREE edge/data/maps Y AGREGUE .pmtiles O .mbtiles"]
+    };
+  }
+  try {
+    manifest = JSON.parse(await fs.readFile(path.join(resolved, "maps-manifest.json"), "utf8"));
+    manifestStatus = "LOADED";
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  preparedMaps = [
+    ...(manifest?.preparedMaps ?? []),
+    ...(await listOfflineMapMetadata(resolved)).filter((metadata) => {
+      return !(manifest?.preparedMaps ?? []).some((entry) => entry.slug === metadata.slug);
+    })
+  ];
+  const files = [];
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const extension = path.extname(entry.name).toLowerCase();
+    if (!supportedExtensions.has(extension)) continue;
+    if ((extension === ".json" || extension === ".geojson") && !entry.name.endsWith(".operational.geojson")) continue;
+    const stat = await fs.stat(path.join(resolved, entry.name));
+    files.push({
+      name: entry.name,
+      type: extension === ".geojson" || extension === ".json" ? "GEOJSON" : extension.slice(1).toUpperCase(),
+      sizeBytes: stat.size,
+      modifiedAt: stat.mtime.toISOString(),
+      url: extension === ".pmtiles"
+        ? `/v1/maps/files/${encodeURIComponent(entry.name)}`
+        : extension === ".geojson" || extension === ".json"
+          ? `/v1/maps/operational-geojson/${encodeURIComponent(entry.name)}`
+          : null,
+      renderSupported: extension === ".pmtiles",
+      metadataSupported: extension === ".pmtiles"
+    });
+  }
+  const operationalGeoJson = manifest?.operationalGeoJson
+    ? files.find((file) => file.name === manifest.operationalGeoJson) ?? null
+    : files.find((file) => file.type === "GEOJSON") ?? null;
+  const tileFiles = files.filter((file) => file.type === "PMTILES" || file.type === "MBTILES");
+  const activeMap = manifest?.activeMap
+    ? tileFiles.find((file) => file.name === manifest.activeMap) ?? null
+    : tileFiles[0] ?? null;
+  const activePreparedMap = activeMap
+    ? preparedMaps.find((entry) => entry.fileName === activeMap.name) ?? null
+    : preparedMaps[0] ?? null;
+  const warnings = buildMapWarnings({ activeMap, preparedMaps, manifest });
+  return {
+    generatedAt: new Date().toISOString(),
+    mode: activeMap ? "OFFLINE_OPERATIONAL" : "NO_MAP",
+    renderer: activeMap ? "MAPLIBRE_PMTILES_READY" : "NO_MAP_FALLBACK",
+    engines: {
+      mapLibre: "6.3.0",
+      pmtiles: "4.5.0",
+      mbtiles: "DETECTED_ONLY_SQLITE_NOT_ENABLED"
+    },
+    offlineReady: Boolean(activeMap),
+    mapsDir: resolved,
+    activeMap,
+    operationalGeoJson,
+    files,
+    preparedMaps,
+    activePreparedMap,
+    manifestStatus,
+    manifest: manifest ? {
+      name: manifest.name ?? null,
+      activeMap: manifest.activeMap ?? null,
+      projection: manifest.projection ?? "WGS84",
+      notes: manifest.notes ?? null,
+      preparedMaps: manifest.preparedMaps ?? []
+    } : null,
+    warnings
+  };
+}
+
+async function buildMapsDiagnostics(mapsDir) {
+  const status = await buildMapsStatus(mapsDir);
+  const activeMap = status.activeMap;
+  const clientAssets = {
+    mapLibreModule: await fileExists(path.resolve("node_modules/maplibre-gl/dist/maplibre-gl.mjs")),
+    mapLibreWorker: await fileExists(path.resolve("node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs")),
+    mapLibreCss: await fileExists(path.resolve("node_modules/maplibre-gl/dist/maplibre-gl.css")),
+    pmtilesRuntime: await fileExists(path.resolve("node_modules/pmtiles/dist/pmtiles.js"))
+  };
+  let archive = null;
+  if (activeMap?.type === "PMTILES") {
+    const filePath = path.join(path.resolve(mapsDir), activeMap.name);
+    const handle = await fs.open(filePath, "r");
+    try {
+      const header = Buffer.alloc(8);
+      const { bytesRead } = await handle.read(header, 0, header.length, 0);
+      const signature = bytesRead >= 7 ? header.subarray(0, 7).toString("ascii") : "";
+      const version = bytesRead >= 8 ? header[7] : null;
+      archive = {
+        name: activeMap.name,
+        sizeBytes: activeMap.sizeBytes,
+        signature,
+        version,
+        headerValid: signature === "PMTiles" && version === 3,
+        manifestMatch: status.manifest?.activeMap === activeMap.name,
+        rangeEndpoint: activeMap.url,
+        rangeSupported: true
+      };
+    } finally {
+      await handle.close();
+    }
+  }
+  const assetsReady = Object.values(clientAssets).every(Boolean);
+  return {
+    generatedAt: new Date().toISOString(),
+    access: "ADMIN_ONLY",
+    mode: status.mode,
+    serverReady: Boolean(status.offlineReady && archive?.headerValid && assetsReady),
+    manifestStatus: status.manifestStatus,
+    archive,
+    clientAssets,
+    expectedClient: {
+      renderer: "MAPLIBRE",
+      source: "PMTILES",
+      webglRequired: true,
+      secureContextForGps: true
+    },
+    warnings: [
+      ...status.warnings,
+      ...(!archive?.headerValid && activeMap ? ["CABECERA PMTILES INVALIDA"] : []),
+      ...(!assetsReady ? ["RECURSOS LOCALES MAPLIBRE/PMTILES INCOMPLETOS"] : [])
+    ]
+  };
+}
+
+async function fileExists(filePath) {
+  try {
+    await fs.access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function buildMapWarnings({ activeMap, preparedMaps, manifest }) {
+  if (activeMap) {
+    return activeMap.type === "PMTILES"
+      ? ["PMTILES LISTO PARA MAPLIBRE"]
+      : ["MBTILES DETECTADO: SERVIDOR SQLITE PENDIENTE"];
+  }
+  const warnings = ["MAPA OFFLINE NO CARGADO", "GPS OPERATIVO SOBRE MAPA DEMO"];
+  if (manifest?.operationalGeoJson) {
+    warnings.push("CAPA GEOJSON OPERATIVA LOCAL ACTIVA");
+  }
+  if (preparedMaps.length > 0) {
+    warnings.push("ZONA OFFLINE PREPARADA: FALTA ARCHIVO PMTILES");
+  }
+  if (manifest?.activeMap) {
+    warnings.push(`MANIFEST APUNTA A ${manifest.activeMap} PERO NO EXISTE`);
+  }
+  return warnings;
+}
+
+async function serveVendorAsset({ reqPath, res }) {
+  const vendorFiles = new Map([
+    ["/vendor/maplibre/maplibre-gl.mjs", path.resolve("node_modules/maplibre-gl/dist/maplibre-gl.mjs")],
+    ["/vendor/maplibre/maplibre-gl-shared.mjs", path.resolve("node_modules/maplibre-gl/dist/maplibre-gl-shared.mjs")],
+    ["/vendor/maplibre/maplibre-gl-worker.mjs", path.resolve("node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs")],
+    ["/vendor/maplibre/maplibre-gl.css", path.resolve("node_modules/maplibre-gl/dist/maplibre-gl.css")],
+    ["/vendor/pmtiles/pmtiles.js", path.resolve("node_modules/pmtiles/dist/pmtiles.js")]
+  ]);
+  const filePath = vendorFiles.get(reqPath);
+  if (!filePath) return false;
+  try {
+    const content = await fs.readFile(filePath);
+    const ext = path.extname(filePath);
+    res.writeHead(200, {
+      "content-type": ext === ".css" ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8",
+      "cache-control": "no-store",
+      ...securityHeaders()
+    });
+    res.end(content);
+    return true;
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return false;
+  }
+}
+
+function resolveMapFile({ mapsDir, fileName, allowedExtensions }) {
+  if (!/^[A-Za-z0-9._ -]+$/.test(fileName)) {
+    return { ok: false, statusCode: 400, error: "invalid_map_file_name" };
+  }
+  const extension = path.extname(fileName).toLowerCase();
+  if (!allowedExtensions.includes(extension)) {
+    return { ok: false, statusCode: 415, error: "unsupported_map_file_type" };
+  }
+  const allowedRoot = path.resolve(mapsDir);
+  const filePath = path.resolve(allowedRoot, fileName);
+  if (!filePath.startsWith(`${allowedRoot}${path.sep}`)) {
+    return { ok: false, statusCode: 403, error: "map_path_not_allowed" };
+  }
+  return { ok: true, filePath, fileName };
+}
+
+async function sendMapFile({ req, res, filePath, fileName }) {
+  const stat = await fs.stat(filePath);
+  const total = stat.size;
+  const range = req.headers.range;
+  const headers = {
+    "accept-ranges": "bytes",
+    "content-type": fileName.endsWith(".pmtiles") ? "application/octet-stream" : "application/octet-stream",
+    "cache-control": "no-store",
+    ...securityHeaders()
+  };
+  if (!range) {
+    res.writeHead(200, { ...headers, "content-length": total });
+    res.end(await fs.readFile(filePath));
+    return;
+  }
+  const match = /^bytes=(\d+)-(\d*)$/.exec(range);
+  if (!match) {
+    res.writeHead(416, { ...headers, "content-range": `bytes */${total}` });
+    res.end();
+    return;
+  }
+  const start = Number(match[1]);
+  const end = match[2] ? Math.min(Number(match[2]), total - 1) : total - 1;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= total) {
+    res.writeHead(416, { ...headers, "content-range": `bytes */${total}` });
+    res.end();
+    return;
+  }
+  const handle = await fs.open(filePath, "r");
+  try {
+    const length = end - start + 1;
+    const buffer = Buffer.alloc(length);
+    await handle.read(buffer, 0, length, start);
+    res.writeHead(206, {
+      ...headers,
+      "content-length": length,
+      "content-range": `bytes ${start}-${end}/${total}`
+    });
+    res.end(buffer);
+  } finally {
+    await handle.close();
+  }
+}
+
+async function sendJsonDownload(res, body, fileName) {
+  res.writeHead(200, {
+    "content-type": "application/json; charset=utf-8",
+    "content-disposition": `attachment; filename="${fileName}"`,
+    "cache-control": "no-store",
+    ...securityHeaders()
+  });
+  res.end(`${JSON.stringify(body, null, 2)}\n`);
+}
+
 function resolveOperationExportFile({ operationExportDir, packageName, wantsManifest }) {
   if (!/^trilynk-operation-\d+\.json$/.test(packageName)) {
     return { ok: false, statusCode: 400, error: "invalid_export_package_name" };
@@ -897,6 +1386,114 @@ function resolveOperationExportFile({ operationExportDir, packageName, wantsMani
     return { ok: false, statusCode: 403, error: "export_path_not_allowed" };
   }
   return { ok: true, filePath, fileName };
+}
+
+function buildSystemHealth({
+  nodeId,
+  auth,
+  events,
+  outbox,
+  chat,
+  missionRecords,
+  media,
+  air,
+  missionConfig,
+  missionPlan,
+  securityAudit,
+  firewall,
+  securityControl,
+  exports,
+  retentionPolicy
+}) {
+  const auditIntegrity = securityAudit.verifyChain();
+  const auditSummary = securityAudit.summary();
+  const firewallStatus = firewall.status();
+  const controlStatus = securityControl.status();
+  const retention = summarizeOperationRetention(exports, retentionPolicy);
+  const storage = {
+    ok: true,
+    status: "OK",
+    counts: {
+      events: events.length,
+      outbox: outbox.length,
+      chat: chat.length,
+      missionRecords: missionRecords.length,
+      media: media.length,
+      airAudit: air.audit?.length ?? 0,
+      exports: exports.length
+    }
+  };
+  const checks = [
+    check("API local", true, "Endpoint de salud respondio dentro del proceso local"),
+    check("Almacenamiento", storage.ok, `${storage.counts.events} CoT / ${storage.counts.chat} mensajes / ${storage.counts.exports} exportaciones`),
+    check("Auditoria hash chain", auditIntegrity.ok, `${auditIntegrity.entries ?? 0} entradas / ${String(auditIntegrity.lastHash ?? "--").slice(0, 12)}`),
+    check("Firewall local", firewallStatus.mode === "LOCAL_ONLY", firewallStatus.mode ?? "--"),
+    check("Sesion", Boolean(auth.session?.username), auth.session ? `${auth.session.username} / ${auth.session.role}` : "Sin sesion"),
+    check("Mision", controlStatus.missionMode !== "LOCKED_DOWN", `${missionConfig.status ?? "DRAFT"} / plan ${missionPlan.status ?? "DRAFT"}`),
+    check("Custodia export", retention.pendingVerification === 0, `${retention.pendingVerification} paquetes pendientes de verificacion`)
+  ];
+  const alerts = [];
+  if (!auditIntegrity.ok) {
+    alerts.push({ severity: "CRITICAL", message: "Cadena de auditoria con integridad fallida" });
+  }
+  if (auditSummary.critical > 0) {
+    alerts.push({ severity: "CRITICAL", message: `${auditSummary.critical} eventos criticos en auditoria` });
+  }
+  if (retention.pendingVerification > 0) {
+    alerts.push({ severity: "WARNING", message: `${retention.pendingVerification} paquetes exportados requieren verificacion` });
+  }
+  if (controlStatus.missionMode === "LOCKED_DOWN") {
+    alerts.push({ severity: "WARNING", message: "Mision en cierre operativo: solo acciones criticas permitidas" });
+  }
+  if (alerts.length === 0) {
+    alerts.push({ severity: "INFO", message: "Sin alertas operativas activas" });
+  }
+  const failed = checks.filter((entry) => entry.status === "FAIL").length;
+  const warned = checks.filter((entry) => entry.status === "WARN").length;
+  const score = Math.max(0, Math.round(((checks.length - failed - warned * 0.5) / checks.length) * 100));
+  return {
+    generatedAt: new Date().toISOString(),
+    nodeId,
+    api: {
+      status: "OK",
+      process: "TRILYNK Core local edge",
+      externalConnections: false
+    },
+    storage,
+    audit: {
+      integrity: auditIntegrity,
+      summary: auditSummary
+    },
+    exports: {
+      total: exports.length,
+      latest: exports[0] ?? null,
+      retention
+    },
+    session: {
+      active: Boolean(auth.session?.username),
+      username: auth.session?.username ?? null,
+      role: auth.session?.role ?? null,
+      expiresAt: auth.session?.expiresAt ?? null,
+      csrf: Boolean(auth.session?.csrfToken),
+      permissions: auth.session?.permissions?.length ?? 0
+    },
+    firewall: firewallStatus,
+    securityControl: controlStatus,
+    readiness: {
+      status: failed > 0 ? "LOCKED" : warned > 0 || auditSummary.critical > 0 ? "DEGRADED" : "READY",
+      score,
+      checks,
+      alerts
+    }
+  };
+}
+
+function check(name, ok, detail) {
+  return {
+    name,
+    status: ok ? "OK" : name === "Custodia export" || name === "Mision" ? "WARN" : "FAIL",
+    detail
+  };
 }
 
 function resolveOperationExportVerification({ operationExportDir, packagePath, packageName }) {

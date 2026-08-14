@@ -4,7 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>TRILYNK Command</title>
-    <link rel="stylesheet" href="/command/styles.css">
+    <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
+    <link rel="stylesheet" href="/command/styles.css?v=gate-plan-real-5">
   </head>
   <body>
     <div class="shell">
@@ -62,16 +63,20 @@
               <div class="section-head map-head">
                 <div>
                   <h3>MAPA OPERATIVO</h3>
-                  <p>Representacion topografica demo con registros reales del Core/Edge.</p>
+                  <p id="map-description">Cartografia pendiente de validacion.</p>
                 </div>
                 <div class="map-tools">
-                  <span class="map-mode">TOPO DEMO</span>
-                  <button class="tool-button" type="button">+</button>
-                  <button class="tool-button" type="button">-</button>
-                  <button class="tool-button" id="browser-gps" type="button">GPS</button>
+                  <span class="map-mode" id="map-renderer-mode">TOPO DEMO</span>
+                  <button class="tool-button" id="map-zoom-in" type="button" title="Acercar mapa">+</button>
+                  <button class="tool-button" id="map-zoom-out" type="button" title="Alejar mapa">-</button>
+                  <button class="tool-button" id="browser-gps" type="button">Activar GPS real</button>
+                  <button class="tool-button" id="gps-center" type="button">Centrar</button>
+                  <button class="tool-button" id="gps-follow" type="button">Seguir</button>
+                  <button class="tool-button" id="gps-register" type="button">Reg GPS</button>
                 </div>
               </div>
               <div class="mission-map mission-map-large" id="mission-map">
+                <div class="offline-map-layer" id="offline-map-layer" aria-label="Mapa offline real"></div>
                 <div class="terrain-layer"></div>
                 <div class="terrain-shade ridge-a"></div>
                 <div class="terrain-shade ridge-b"></div>
@@ -86,10 +91,12 @@
                 <div class="map-tag tag-relay">RELAY SIERRA</div>
                 <div class="map-tag tag-team-a">EQUIPO ALFA</div>
                 <div class="map-tag tag-team-b">EQUIPO BRAVO</div>
+                <div class="operator-accuracy is-hidden" id="operator-accuracy"></div>
+                <div class="operator-position is-hidden" id="operator-position"><span>OP</span></div>
                 <div class="map-ribbon">
-                  <span>GPS DEMO</span>
+                  <span id="map-gps-mode">GPS DEMO</span>
                   <strong id="map-record-status">0 REG</strong>
-                  <span>MAPA OFFLINE NO CONFIG.</span>
+                  <span id="map-offline-mode">MAPA OFFLINE NO CARGADO</span>
                 </div>
                 <div class="coord-label coord-north" id="map-lat-north">LAT --</div>
                 <div class="coord-label coord-south" id="map-lat-south">LAT --</div>
@@ -112,7 +119,7 @@
                 <button class="button green" type="submit">Guardar punto</button>
               </form>
               <div class="map-legend">
-                <span><i class="legend-dot terrain"></i>Terreno GPS DEMO</span>
+                <span><i class="legend-dot terrain"></i><span id="map-base-legend">Terreno GPS DEMO</span></span>
                 <span><i class="legend-dot marker"></i>Marcador</span>
                 <span><i class="legend-dot hazard"></i>Riesgo</span>
                 <span><i class="legend-dot gps"></i>GPS navegador</span>
@@ -121,6 +128,71 @@
             </section>
 
             <aside class="map-side">
+              <section class="panel compact-panel gps-widget">
+                <div class="section-head mini-head">
+                  <h3>GPS OPERADOR</h3>
+                  <span class="badge warn" id="gps-source-state">DEMO</span>
+                </div>
+                <div class="gps-actions">
+                  <button class="tool-button" id="gps-activate-panel" type="button">Activar GPS real</button>
+                  <button class="tool-button" id="gps-register-panel" type="button">Registrar punto</button>
+                  <button class="tool-button" id="gps-diagnostic" type="button">Diagnostico</button>
+                </div>
+                <div class="gps-grid">
+                  <span><small>Latitud</small><strong id="gps-lat">--</strong></span>
+                  <span><small>Longitud</small><strong id="gps-lon">--</strong></span>
+                  <span><small>Precision</small><strong id="gps-accuracy">--</strong></span>
+                  <span><small>Permiso</small><strong id="gps-permission-state">PENDIENTE</strong></span>
+                  <span><small>Timestamp</small><strong id="gps-timestamp">--</strong></span>
+                  <span><small>Seguimiento</small><strong id="gps-follow-state">OFF</strong></span>
+                  <span><small>Entorno</small><strong id="gps-secure-state">--</strong></span>
+                  <span><small>Ultimo error</small><strong id="gps-error-state">--</strong></span>
+                </div>
+                <div class="gps-map-status">
+                  <span>Mapa</span>
+                  <strong id="map-offline-state">SIN MAPA OFFLINE</strong>
+                  <small id="map-active-name">GPS opera sobre mapa demo si no hay tiles.</small>
+                  <small id="map-diagnostics">Renderer: DEMO / Source: NONE / WebGL: --</small>
+                  <small id="map-client-diagnostics">Navegador: -- / MapLibre: -- / Canvas: -- / Seguro: --</small>
+                  <small id="map-server-diagnostics">Servidor: diagnostico disponible para admin</small>
+                </div>
+                <div class="gps-map-status map-prep-status">
+                  <span>Preparacion</span>
+                  <strong id="map-prepared-name">SIN ZONA</strong>
+                  <small id="map-prepared-estimate">Defina zona antes de descargar PMTiles.</small>
+                </div>
+                <div class="map-layer-list" id="map-layer-list"></div>
+                <button class="tool-button map-prepare-button" id="map-prepare-current" type="button">Preparar zona actual</button>
+              </section>
+              <section class="panel compact-panel compass-widget">
+                <div class="section-head mini-head">
+                  <h3>COMPASS PREMIUM</h3>
+                  <span class="badge warn" id="compass-status">DEMO MANUAL</span>
+                </div>
+                <div class="compass-face" id="compass-face" aria-label="Brujula operativa">
+                  <span class="compass-cardinal north">N</span>
+                  <span class="compass-cardinal east">E</span>
+                  <span class="compass-cardinal south">S</span>
+                  <span class="compass-cardinal west">W</span>
+                  <div class="compass-ring"></div>
+                  <div class="compass-needle" id="compass-needle"></div>
+                  <strong id="compass-heading">000 deg</strong>
+                  <small id="compass-cardinal">N</small>
+                </div>
+                <div class="compass-actions">
+                  <button class="tool-button" id="compass-activate" type="button">SENSOR</button>
+                  <button class="tool-button" id="compass-demo" type="button">DEMO</button>
+                </div>
+                <label class="compass-slider">Rumbo demo
+                  <input id="compass-heading-input" type="range" min="0" max="359" value="0">
+                </label>
+                <div class="compass-meta">
+                  <span>Norte <strong id="compass-north-type">PENDIENTE</strong></span>
+                  <span>Precision <strong id="compass-accuracy">--</strong></span>
+                  <span>Fuente <strong id="compass-source">--</strong></span>
+                </div>
+                <p id="compass-note">DEMO / SIN SENSOR FISICO. Use SENSOR en tablet/celular compatible.</p>
+              </section>
               <section class="panel compact-panel op-summary">
                 <h3>RESUMEN OPERATIVO</h3>
                 <div class="metric-row"><span>REGISTROS</span><strong id="op-record-count">0</strong></div>
@@ -129,11 +201,6 @@
                 <div class="metric-row"><span>AIR</span><strong id="op-air-status">--</strong></div>
                 <dl class="facts compact-facts" id="node-status"></dl>
               </section>
-              <section class="panel compact-panel compass-widget">
-                <h3>COMPASS PREMIUM</h3>
-                <div class="compass-face"><span>N</span><strong>NO DISP.</strong></div>
-                <p>Sensores de orientacion no disponibles en escritorio. Demo desactivado.</p>
-              </section>
               <section class="panel compact-panel">
                 <h3>REDES</h3>
                 <div class="transport-list" id="transport-list"></div>
@@ -141,6 +208,16 @@
               <section class="panel compact-panel secure-state">
                 <strong>SEGURO</strong>
                 <span id="security-chip">--</span>
+              </section>
+              <section class="panel compact-panel system-health-mini">
+                <div class="section-head mini-head">
+                  <h3>SALUD</h3>
+                  <button class="tool-button" id="system-health-refresh" type="button">REF</button>
+                </div>
+                <div class="metric-row"><span>READINESS</span><strong id="system-readiness-state">--</strong></div>
+                <div class="metric-row"><span>SCORE</span><strong id="system-readiness-score">--</strong></div>
+                <div class="metric-row"><span>API</span><strong id="system-api-state">--</strong></div>
+                <div class="metric-row"><span>LATENCIA</span><strong id="system-latency">--</strong></div>
               </section>
             </aside>
           </div>
@@ -183,6 +260,33 @@
               <dl class="facts" id="air-facts"></dl>
             </details>
           </div>
+
+          <section class="panel system-health-panel">
+            <div class="section-head">
+              <div>
+                <h3>Panel de salud del sistema</h3>
+                <p>API local, almacenamiento, auditoria, exportaciones, sesion, firewall y readiness operacional.</p>
+              </div>
+              <span class="map-mode">LOCAL ONLY</span>
+            </div>
+            <div class="system-health-grid">
+              <span><small>Almacenamiento</small><strong id="system-storage-state">--</strong></span>
+              <span><small>Auditoria</small><strong id="system-audit-state">--</strong></span>
+              <span><small>Exportaciones</small><strong id="system-export-state">--</strong></span>
+              <span><small>Sesion</small><strong id="system-session-state">--</strong></span>
+              <span><small>Firewall</small><strong id="system-firewall-state">--</strong></span>
+            </div>
+            <div class="system-health-columns">
+              <div>
+                <h4>Checks operativos</h4>
+                <div class="health-check-list" id="system-health-checks"></div>
+              </div>
+              <div>
+                <h4>Alertas</h4>
+                <div class="health-alert-list" id="system-health-alerts"></div>
+              </div>
+            </div>
+          </section>
 
           <details class="panel" open>
             <summary>Transportes</summary>
@@ -294,44 +398,42 @@
               <div class="section-head map-head">
                 <div>
                   <h3>PLANIFICACION DE CAMPO</h3>
-                  <p>Ruta demo, puntos de control y zona de cobertura. Publicacion CoT pendiente de confirmacion operativa.</p>
+                  <p>Ruta persistente sobre cartografia offline. Toque el mapa para agregar puntos cuando la edicion este activa.</p>
                 </div>
                 <div class="map-tools">
-                <span class="map-mode" id="plan-status-badge">PLAN</span>
-                  <button class="tool-button" type="button">+</button>
-                  <button class="tool-button" type="button">-</button>
-                  <button class="tool-button" type="button">CAPAS</button>
+                  <span class="map-mode" id="plan-map-mode">CARGANDO MAPA</span>
+                  <span class="map-mode" id="plan-status-badge">PLAN</span>
+                  <button class="tool-button" id="plan-zoom-in" type="button" title="Acercar">+</button>
+                  <button class="tool-button" id="plan-zoom-out" type="button" title="Alejar">-</button>
+                  <button class="tool-button" id="plan-fit-route" type="button">ENCUADRAR</button>
                 </div>
               </div>
 
               <div class="mission-map plan-map">
-                <div class="terrain-layer"></div>
-                <div class="terrain-shade ridge-a"></div>
-                <div class="terrain-shade ridge-b"></div>
-                <div class="terrain-shade valley"></div>
-                <div class="plan-danger-zone"></div>
-                <div class="plan-grid-axis axis-x"></div>
-                <div class="plan-grid-axis axis-y"></div>
-                <div class="coverage-zone"></div>
-                <div class="plan-route"></div>
-                <div class="plan-point point-1">1</div>
-                <div class="plan-point point-2">2</div>
-                <div class="plan-point point-3">3</div>
-                <div class="plan-point point-4">4</div>
-                <div class="plan-rally">PUNTO DE REUNION</div>
-                <div class="map-grid"></div>
-                <div class="map-tag tag-sector">RUTA NORTE</div>
-                <div class="map-tag plan-risk-label">ZONA SIN CORE</div>
-                <div class="map-tag plan-coverage-label">ZONA DE COBERTURA</div>
-                <div class="plan-coord coord-a">34°37'45.2"S</div>
-                <div class="plan-coord coord-b">58°22'31.8"O</div>
+                <div class="offline-map-layer" id="plan-offline-map-layer" aria-label="Mapa real offline de planificacion"></div>
+                <div class="plan-map-fallback" id="plan-map-fallback">
+                  <strong>MAPA REAL NO DISPONIBLE</strong>
+                  <span>La ruta permanece guardada. Revise PMTiles y el diagnostico del mapa operativo.</span>
+                </div>
                 <div class="plan-status-ribbon">
-                  <span>MAPA OFFLINE: NO CONFIG.</span>
-                  <strong>RUTA LOCAL</strong>
+                  <span id="plan-map-health">MAPA: VERIFICANDO</span>
+                  <strong id="plan-edit-state">EDICION OFF</strong>
                   <span id="plan-cot-ribbon">CoT: PREPARADO</span>
                 </div>
-                <div class="map-scale">500 m</div>
-                <div class="map-compass"><span>N</span></div>
+              </div>
+
+              <div class="plan-editor" aria-label="Herramientas de edicion del plan">
+                <input id="plan-point-label" maxlength="80" value="Nuevo punto" aria-label="Nombre del punto">
+                <select id="plan-point-role" aria-label="Tipo de punto">
+                  <option value="CHECKPOINT">Control</option>
+                  <option value="START">Inicio</option>
+                  <option value="RISK">Riesgo</option>
+                  <option value="RALLY">Reunion</option>
+                  <option value="END">Final</option>
+                </select>
+                <button class="button secondary" id="plan-add-mode" type="button">Agregar en mapa</button>
+                <button class="button secondary" id="plan-add-gps" type="button">Usar GPS</button>
+                <button class="button danger" id="plan-remove-last" type="button">Quitar ultimo</button>
               </div>
 
               <div class="plan-actions">
@@ -365,8 +467,9 @@
               <section class="panel compact-panel">
                 <h3>CAPAS</h3>
                 <div class="layer-list">
-                  <span><i class="legend-dot terrain"></i>Mapa offline <strong>NO CONFIG.</strong></span>
-                  <span><i class="legend-dot marker"></i>Topografia <strong>DEMO</strong></span>
+                  <label><input type="checkbox" id="plan-layer-route" checked> Ruta <strong>LOCAL</strong></label>
+                  <label><input type="checkbox" id="plan-layer-points" checked> Puntos <strong id="plan-points-layer-state">--</strong></label>
+                  <label><input type="checkbox" id="plan-layer-coverage" checked> Cobertura <strong id="plan-coverage-layer-state">--</strong></label>
                   <span><i class="legend-dot gps"></i>Usuarios <strong id="plan-users-state">--</strong></span>
                   <span><i class="legend-dot air"></i>Relays <strong id="plan-relay-state">--</strong></span>
                 </div>
@@ -374,11 +477,11 @@
 
               <section class="panel compact-panel validation-panel">
                 <h3>VALIDACION</h3>
-                <div class="validation-row ok"><span>Mapa disponible</span><strong>DEMO</strong></div>
+                <div class="validation-row" id="plan-map-validation-row"><span>Mapa disponible</span><strong id="plan-map-validation">VERIFICANDO</strong></div>
                 <div class="validation-row ok"><span>Relays verificados</span><strong id="plan-link-state">--</strong></div>
                 <div class="validation-row warn"><span>Ruta sin core central</span><strong>LOCAL</strong></div>
                 <div class="validation-row warn"><span>Publicacion CoT</span><strong>NO ENVIADA</strong></div>
-                <div class="validation-row warn"><span>Mapa offline</span><strong>NO CONFIG.</strong></div>
+                <div class="validation-row" id="plan-offline-validation-row"><span>Mapa offline</span><strong id="plan-offline-validation">VERIFICANDO</strong></div>
                 <div class="validation-row ok"><span>Estado</span><strong id="plan-validation-state">LISTO</strong></div>
               </section>
             </aside>
@@ -1133,14 +1236,44 @@
               </div>
             </details>
           </div>
-          <div class="panel report-panel">
-            <div class="section-head">
-              <h3>Reporte de mision</h3>
-              <button class="button primary" id="export-report" type="button">Exportar JSON</button>
+            <div class="panel report-panel">
+              <div class="section-head">
+                <h3>Reporte de mision</h3>
+                <button class="button primary" id="export-report" type="button">Exportar JSON</button>
+              </div>
+              <pre class="report-preview" id="report-preview">Sin reporte exportado</pre>
             </div>
-            <pre class="report-preview" id="report-preview">Sin reporte exportado</pre>
-          </div>
-          <div class="grid two">
+            <div class="panel audit-console-panel">
+              <div class="section-head">
+                <div>
+                  <h3>Auditoria operativa</h3>
+                  <p>Cadena hash, filtros, alertas criticas y exportacion del registro.</p>
+                </div>
+                <div class="export-actions">
+                  <select id="audit-event-filter" aria-label="Filtro evento">
+                    <option value="">Todos los eventos</option>
+                  </select>
+                  <select id="audit-severity-filter" aria-label="Filtro severidad">
+                    <option value="">Todas</option>
+                    <option value="CRITICAL">Criticas</option>
+                    <option value="WARNING">Advertencias</option>
+                    <option value="INFO">Info</option>
+                  </select>
+                  <button class="button" id="audit-apply-filter" type="button">Filtrar</button>
+                  <button class="button primary" id="audit-export" type="button">Exportar auditoria</button>
+                </div>
+              </div>
+              <div class="audit-integrity-grid">
+                <span><small>Cadena</small><strong id="audit-chain-state">--</strong></span>
+                <span><small>Entradas</small><strong id="audit-entry-count">--</strong></span>
+                <span><small>Criticas</small><strong id="audit-critical-count">--</strong></span>
+                <span><small>Advertencias</small><strong id="audit-warning-count">--</strong></span>
+                <span><small>Ultimo sello</small><strong id="audit-last-hash">--</strong></span>
+              </div>
+              <div class="audit-alert" id="audit-critical-alert">Sin alertas criticas recientes</div>
+              <div class="audit-list" id="audit-console-list"></div>
+            </div>
+            <div class="grid two">
             <details class="panel" open>
               <summary>Eventos CoT</summary>
               <div id="events" class="item-list"></div>
@@ -1166,16 +1299,17 @@
           </div>
         </div>
         <label>Operador
-          <input name="username" autocomplete="username" value="operator">
+          <input name="username" autocomplete="username" value="admin">
         </label>
         <label>Clave local
           <input name="passphrase" type="password" autocomplete="current-password">
         </label>
         <button class="button primary" type="submit">Iniciar sesion</button>
+        <p class="login-status" id="login-status" aria-live="polite"></p>
         <p class="login-note">Sesion temporal local con proteccion CSRF para acciones operativas.</p>
       </form>
     </section>
 
-    <script src="/command/app.js" type="module"></script>
+    <script src="/command/app.js?v=gate-plan-real-5" type="module"></script>
   </body>
 </html>

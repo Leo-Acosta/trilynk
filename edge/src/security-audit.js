@@ -2,6 +2,22 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+export const CRITICAL_AUDIT_EVENTS = new Set([
+  "auth_failed",
+  "auth_blocked",
+  "csrf_blocked",
+  "request_blocked",
+  "mission_mode_changed",
+  "mission_mode_rejected",
+  "mission_activation_rejected",
+  "mission_config_validation_failed",
+  "mission_plan_validation_failed",
+  "operation_export_deleted",
+  "operation_export_retention_applied",
+  "operator_passphrase_changed",
+  "operator_passphrase_change_rejected"
+]);
+
 export class SecurityAuditLog {
   constructor({ limit = 250, filePath = null } = {}) {
     this.limit = limit;
@@ -32,6 +48,28 @@ export class SecurityAuditLog {
     return [...this.entries].reverse();
   }
 
+  query({ event, severity, limit = 100 } = {}) {
+    return this.list()
+      .map(classifyAuditEntry)
+      .filter((entry) => !event || entry.event === event)
+      .filter((entry) => !severity || entry.severity === severity)
+      .slice(0, limit);
+  }
+
+  summary() {
+    const entries = this.list().map(classifyAuditEntry);
+    const critical = entries.filter((entry) => entry.severity === "CRITICAL");
+    const warning = entries.filter((entry) => entry.severity === "WARNING");
+    const events = [...new Set(entries.map((entry) => entry.event))].sort();
+    return {
+      total: entries.length,
+      critical: critical.length,
+      warning: warning.length,
+      events,
+      latestCritical: critical[0] ?? null
+    };
+  }
+
   verifyChain() {
     let previousHash = "GENESIS";
     for (const entry of this.entries) {
@@ -58,6 +96,24 @@ export class SecurityAuditLog {
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
     fs.appendFileSync(this.filePath, `${JSON.stringify(entry)}\n`);
   }
+}
+
+export function classifyAuditEntry(entry) {
+  const critical = CRITICAL_AUDIT_EVENTS.has(entry.event) ||
+    entry.reason === "rate_limited" ||
+    entry.reason === "host_not_allowed" ||
+    entry.reason === "remote_not_loopback" ||
+    entry.reason === "csrf_required" ||
+    entry.ok === false;
+  const warning = !critical && (
+    entry.event?.includes("rejected") ||
+    entry.event?.includes("blocked") ||
+    entry.duplicate === true
+  );
+  return {
+    ...entry,
+    severity: critical ? "CRITICAL" : warning ? "WARNING" : "INFO"
+  };
 }
 
 function hashEntry(entry) {
