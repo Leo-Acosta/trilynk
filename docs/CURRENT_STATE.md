@@ -91,3 +91,16 @@ Antes de continuar desde una sesion nueva, comprobar este archivo, `git status`,
 - Pendiente de campo: ejecutar la campana con tablet/celular fisicos y un central
   TAK autorizado; el proyecto no declara esas pruebas completadas.
 - Siguiente: GATE 30, resiliencia, release y despliegue controlado.
+
+## GATE 30 - resiliencia, release y despliegue controlado
+
+- Rama: `codex/gate-30-release-readiness`.
+- Build: `gate-30-release-readiness-1`.
+- Preflight persistente por canal con requisitos progresivos.
+- Produccion bloqueada sin exportacion verificada, campana fisica completa,
+  central TAK autorizado listo y firma externa configurada.
+- Snapshots operativos verificables por SHA-256, sin credenciales ni claves.
+- Restauracion en caliente deshabilitada; exige procedimiento offline y custodia.
+- Endpoints y acciones protegidos por rol, CSRF, firewall local y auditoria.
+- Validacion: 129/129 pruebas aprobadas y security scan aprobado.
+- Pendiente externo: completar GATE 29 en hardware real y central autorizado.

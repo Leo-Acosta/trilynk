@@ -13,6 +13,7 @@ import { JsonlStore } from "./store.js";
 import { createTakGatewayTransport } from "./tak-gateway-transport.js";
 import { OfflineSyncService } from "./offline-sync.js";
 import { FieldValidationStore } from "./field-validation-store.js";
+import { ReleaseReadinessStore } from "./release-readiness.js";
 
 const store = new JsonlStore(config.dataDir);
 await store.init();
@@ -57,6 +58,10 @@ const fieldValidationStore = new FieldValidationStore({
   filePath: `${config.dataDir}/validation/field-validation.json`
 });
 await fieldValidationStore.init();
+const releaseReadinessStore = new ReleaseReadinessStore({
+  filePath: `${config.dataDir}/release/readiness.json`
+});
+await releaseReadinessStore.init();
 syncService.startScheduler({
   intervalMs: config.takGateway.syncIntervalMs,
   onRun: (result) => securityAudit.record({
@@ -82,6 +87,9 @@ const server = createApp({
   airSimulator,
   syncService,
   fieldValidationStore,
+  releaseReadinessStore,
+  recoveryDir: `${config.dataDir}/recovery`,
+  releaseSignatureConfigured: config.releaseSignatureConfigured,
   authRequired: true
 });
 

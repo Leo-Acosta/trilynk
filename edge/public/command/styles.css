@@ -1285,6 +1285,119 @@ select {
   }
 }
 
+.release-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
+  gap: 10px;
+  height: 100%;
+  min-height: 0;
+}
+
+.release-main,
+.release-side {
+  min-height: 0;
+}
+
+.release-main {
+  overflow: auto;
+}
+
+.release-side {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  overflow: auto;
+}
+
+.release-toolbar,
+.release-recovery-actions {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) repeat(2, minmax(150px, auto));
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.release-toolbar label {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+}
+
+.release-check-list {
+  display: grid;
+  gap: 6px;
+}
+
+.release-check-row {
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr) 112px;
+  gap: 10px;
+  align-items: center;
+  min-height: 54px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  background: rgba(7, 13, 17, 0.74);
+}
+
+.release-check-row div,
+.release-check-row small {
+  display: block;
+  min-width: 0;
+}
+
+.release-check-row em {
+  color: var(--muted);
+  font-size: 10px;
+  font-style: normal;
+  text-align: right;
+}
+
+.release-check-row.blocked {
+  border-left: 3px solid var(--red);
+}
+
+.release-check-row.pass {
+  border-left: 3px solid var(--green);
+}
+
+.release-score {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin: 8px 0;
+  color: var(--cyan);
+}
+
+.release-score strong {
+  font-size: 40px;
+}
+
+.release-recovery-actions {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-width: 1180px) {
+  #view-release.view {
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+  }
+
+  .release-layout {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+
+  .release-main,
+  .release-side {
+    overflow: visible;
+  }
+
+  .release-side {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 760px) {
   .field-toolbar,
   .field-check-row,
@@ -5162,5 +5275,20 @@ select {
     right: 12px;
     grid-template-columns: 1fr;
     gap: 3px;
+  }
+
+  .release-toolbar,
+  .release-side,
+  .release-recovery-actions {
+    grid-template-columns: 1fr;
+  }
+
+  .release-check-row {
+    grid-template-columns: 74px minmax(0, 1fr);
+  }
+
+  .release-check-row em {
+    grid-column: 2;
+    text-align: left;
   }
 }

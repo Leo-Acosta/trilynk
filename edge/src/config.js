@@ -9,6 +9,7 @@ export const config = {
   dataDir: process.env.TRILYNK_CORE_DATA_DIR ?? path.join(root, "data"),
   publicDir: process.env.TRILYNK_CORE_PUBLIC_DIR ?? path.join(root, "public"),
   maxBodyBytes: 32 * 1024,
+  releaseSignatureConfigured: process.env.TRILYNK_RELEASE_SIGNATURE_CONFIGURED === "true",
   takGateway: {
     endpoint: process.env.TRILYNK_TAK_GATEWAY_URL ?? null,
     clientCertPath: process.env.TRILYNK_TAK_CLIENT_CERT ?? null,

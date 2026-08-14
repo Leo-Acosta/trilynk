@@ -21,6 +21,12 @@ import { expiredSessionCookie, LocalAuthService, permissionsFor, sessionCookie }
 import { SecurityControlState } from "./security-control.js";
 import { OfflineSyncService } from "./offline-sync.js";
 import { FieldValidationStore } from "./field-validation-store.js";
+import {
+  ReleaseReadinessStore,
+  createRecoverySnapshot,
+  evaluateReleaseReadiness,
+  verifyRecoverySnapshot
+} from "./release-readiness.js";
 
 const DEFAULT_OPERATION_EXPORT_RETENTION = {
   maxPackages: 12,
@@ -49,7 +55,10 @@ export function createApp({
   mapsDir = `${process.cwd()}/data/maps`,
   syncService = null,
   syncTransport = null,
-  fieldValidationStore = new FieldValidationStore()
+  fieldValidationStore = new FieldValidationStore(),
+  releaseReadinessStore = new ReleaseReadinessStore(),
+  recoveryDir = `${process.cwd()}/data/recovery`,
+  releaseSignatureConfigured = false
 }) {
   const offlineSync = syncService ?? new OfflineSyncService({ store, transport: syncTransport });
   return http.createServer(async (req, res) => {
@@ -76,7 +85,10 @@ export function createApp({
         operationExportRetention,
         mapsDir,
         offlineSync,
-        fieldValidationStore
+        fieldValidationStore,
+        releaseReadinessStore,
+        recoveryDir,
+        releaseSignatureConfigured
       });
     } catch (error) {
       sendJson(res, 500, { error: "internal_error", detail: error.message });
@@ -106,7 +118,10 @@ async function route({
   operationExportRetention,
   mapsDir,
   offlineSync,
-  fieldValidationStore
+  fieldValidationStore,
+  releaseReadinessStore,
+  recoveryDir,
+  releaseSignatureConfigured
 }) {
   const retentionPolicy = normalizeRetentionPolicy(operationExportRetention);
   const url = new URL(req.url ?? "/", "http://localhost");
@@ -231,6 +246,90 @@ async function route({
       sync: await offlineSync.status()
     });
     sendJson(res, 200, payload);
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/v1/release/status") {
+    const permission = requirePermission(authService, auth.session, "security:view");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const channel = normalizeReleaseChannel(url.searchParams.get("channel"));
+    if (!channel) return sendJson(res, 422, { error: "invalid_release_channel" });
+    const facts = await collectReleaseFacts({
+      mapsDir,
+      securityAudit,
+      offlineSync,
+      operationExportDir,
+      retentionPolicy,
+      fieldValidationStore,
+      releaseSignatureConfigured
+    });
+    sendJson(res, 200, {
+      report: evaluateReleaseReadiness({ channel, facts }),
+      custody: releaseReadinessStore.get()
+    });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/release/preflight") {
+    const permission = requirePermission(authService, auth.session, "report:export");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const body = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
+    const channel = normalizeReleaseChannel(body.channel);
+    if (!channel) return sendJson(res, 422, { error: "invalid_release_channel" });
+    const facts = await collectReleaseFacts({ mapsDir, securityAudit, offlineSync, operationExportDir, retentionPolicy, fieldValidationStore, releaseSignatureConfigured });
+    const report = await releaseReadinessStore.recordPreflight(evaluateReleaseReadiness({ channel, facts }), auth.session.username);
+    const audit = securityAudit.record({ event: "release_preflight_completed", actor: auth.session.username, channel, status: report.status, blockers: report.blockers.map((entry) => entry.id) });
+    sendJson(res, 200, { ok: true, report, auditSeal: audit.hash });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/release/candidates") {
+    const permission = requirePermission(authService, auth.session, "operators:admin");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const previous = releaseReadinessStore.get().latest;
+    if (!previous) return sendJson(res, 422, { ok: false, error: "release_preflight_required" });
+    const facts = await collectReleaseFacts({ mapsDir, securityAudit, offlineSync, operationExportDir, retentionPolicy, fieldValidationStore, releaseSignatureConfigured });
+    const latest = await releaseReadinessStore.recordPreflight(
+      evaluateReleaseReadiness({ channel: previous.channel, facts }),
+      auth.session.username
+    );
+    const result = await releaseReadinessStore.createCandidate(latest, auth.session.username);
+    const audit = securityAudit.record({ event: result.ok ? "release_candidate_created" : "release_candidate_blocked", actor: auth.session.username, channel: latest.channel, reason: result.error, preflightId: latest.id, revalidated: true });
+    sendJson(res, result.ok ? 201 : 422, { ...result, auditSeal: audit.hash });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/recovery/snapshots") {
+    const permission = requirePermission(authService, auth.session, "report:export");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const result = await createRecoverySnapshot({
+      directory: recoveryDir,
+      actor: auth.session.username,
+      payload: {
+        missionConfig: missionConfigStore.get(),
+        missionPlan: missionPlanStore.get(),
+        chat: chatStore.list({}),
+        missionRecords: missionStore.list({}),
+        media: mediaStore.list(),
+        air: airSimulator.snapshot(),
+        events: await store.listEvents(),
+        outbox: await store.listOutbox(),
+        fieldValidation: fieldValidationStore.get(),
+        release: releaseReadinessStore.get()
+      }
+    });
+    const audit = securityAudit.record({ event: "recovery_snapshot_created", actor: auth.session.username, packageName: result.manifest.packageName, sha256: result.manifest.sha256 });
+    sendJson(res, 201, { ok: true, manifest: result.manifest, auditSeal: audit.hash });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/recovery/snapshots/verify") {
+    const permission = requirePermission(authService, auth.session, "report:export");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const body = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
+    const result = await verifyRecoverySnapshot({ directory: recoveryDir, packageName: body.packageName });
+    const audit = securityAudit.record({ event: "recovery_snapshot_verified", actor: auth.session.username, packageName: body.packageName, ok: result.ok, reason: result.error });
+    sendJson(res, result.ok ? 200 : 422, { ...result, auditSeal: audit.hash });
     return;
   }
 
@@ -1648,6 +1747,50 @@ function check(name, ok, detail) {
     status: ok ? "OK" : name === "Custodia export" || name === "Mision" ? "WARN" : "FAIL",
     detail
   };
+}
+
+async function collectReleaseFacts({
+  mapsDir,
+  securityAudit,
+  offlineSync,
+  operationExportDir,
+  retentionPolicy,
+  fieldValidationStore,
+  releaseSignatureConfigured
+}) {
+  const [maps, sync, exports] = await Promise.all([
+    buildMapsStatus(mapsDir),
+    offlineSync.status(),
+    listOperationExports(operationExportDir, retentionPolicy)
+  ]);
+  const audit = securityAudit.verifyChain();
+  const syncCounts = sync.summary?.counts ?? {};
+  const syncProblems = (syncCounts.CONFLICT ?? 0) + (syncCounts.FAILED ?? 0) + (syncCounts.BLOCKED ?? 0);
+  const verifiedExport = exports.find((entry) => entry.custody?.verified === true) ?? null;
+  const field = fieldValidationStore.get();
+  return {
+    localApi: true,
+    localApiDetail: "Core local y almacenamiento respondieron",
+    offlineMap: maps.offlineReady === true,
+    offlineMapDetail: maps.offlineReady ? `${maps.activeMap?.name ?? "PMTiles"} disponible` : "No hay PMTiles operativo",
+    auditChain: audit.ok === true,
+    auditDetail: `${audit.entries ?? 0} entradas / sello ${String(audit.lastHash ?? "--").slice(0, 12)}`,
+    outboxReadable: Boolean(sync.summary) && syncProblems === 0,
+    outboxDetail: `${sync.summary?.total ?? 0} entradas / ${syncProblems} conflictos, fallos o bloqueos`,
+    verifiedExport: Boolean(verifiedExport),
+    exportDetail: verifiedExport ? `${verifiedExport.packageName} verificado` : "No existe paquete operativo con custodia verificada",
+    fieldValidation: field.status === "COMPLETED" && field.summary?.ready === true,
+    fieldDetail: `${field.summary?.pass ?? 0}/${field.summary?.total ?? 10} controles / ${field.status}`,
+    centralLink: sync.centralConfigured === true && sync.centralReady === true,
+    centralDetail: sync.centralConfigured ? `${sync.mode} / ${sync.transport?.target ?? "central configurado"}` : "Central TAK no configurado",
+    releaseSignature: releaseSignatureConfigured === true,
+    signatureDetail: releaseSignatureConfigured ? "Material de firma externo configurado" : "Firma de produccion no configurada"
+  };
+}
+
+function normalizeReleaseChannel(value) {
+  const channel = String(value ?? "development").toLowerCase();
+  return ["development", "pilot", "production"].includes(channel) ? channel : null;
 }
 
 function resolveOperationExportVerification({ operationExportDir, packagePath, packageName }) {

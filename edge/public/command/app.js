@@ -15,7 +15,7 @@ import {
   upsertCoverageZone
 } from "./plan-editing.js";
 
-const CLIENT_BUILD = "gate-29-field-validation-1";
+const CLIENT_BUILD = "gate-30-release-readiness-1";
 
 const endpoints = {
   session: "/v1/auth/session",
@@ -58,7 +58,8 @@ const endpoints = {
   events: "/v1/events",
   outbox: "/v1/outbox",
   sync: "/v1/sync/status",
-  fieldValidation: "/v1/field-validation"
+  fieldValidation: "/v1/field-validation",
+  releaseStatus: "/v1/release/status"
 };
 
 let autoRefresh = true;
@@ -81,6 +82,7 @@ let planDraftDirty = false;
 let planAddMode = false;
 let planMoveMode = false;
 let selectedPlanWaypointId = null;
+let lastRecoverySnapshot = null;
 let planMapSyncInFlight = null;
 const compassState = {
   heading: 0,
@@ -148,6 +150,11 @@ document.getElementById("field-start").addEventListener("click", startFieldValid
 document.getElementById("field-automatic").addEventListener("click", runAutomaticFieldValidation);
 document.getElementById("field-complete").addEventListener("click", completeFieldValidation);
 document.getElementById("field-check-list").addEventListener("click", saveFieldCheck);
+document.getElementById("release-channel").addEventListener("change", refreshReleaseStatus);
+document.getElementById("release-preflight").addEventListener("click", runReleasePreflight);
+document.getElementById("release-candidate").addEventListener("click", createReleaseCandidate);
+document.getElementById("recovery-create").addEventListener("click", createRecoverySnapshot);
+document.getElementById("recovery-verify").addEventListener("click", verifyRecoverySnapshot);
 document.getElementById("compass-activate").addEventListener("click", activateCompass);
 document.getElementById("compass-demo").addEventListener("click", enableCompassDemo);
 document.getElementById("compass-heading-input").addEventListener("input", updateCompassDemoHeading);
@@ -375,6 +382,7 @@ async function renderAll() {
   renderOperationHistory();
   renderAuditConsole();
   renderFieldValidation();
+  renderReleaseReadiness();
 }
 
 function renderFieldValidation() {
@@ -456,6 +464,61 @@ async function completeFieldValidation() {
   const response = await postJson("/v1/field-validation/complete", {});
   toast(response.ok ? "Validacion de campo cerrada" : `Campana incompleta: ${response.summary?.pass ?? 0}/${response.summary?.total ?? 10}`);
   await refresh();
+}
+
+function renderReleaseReadiness() {
+  const payload = state.releaseStatus;
+  const report = payload?.report;
+  const latest = payload?.custody?.latest;
+  const candidate = payload?.custody?.candidates?.[0];
+  setText("release-status", report?.status ?? "SIN PREFLIGHT");
+  setText("release-score", String(report?.score ?? 0));
+  setText("release-declaration", report?.declaration ?? "Ejecute el preflight del canal deseado.");
+  setText("release-last", latest ? `${latest.channel} / ${latest.status}` : "--");
+  setText("release-latest-candidate", candidate ? `${candidate.channel} / ${candidate.id}` : "--");
+  setHtml("release-check-list", (report?.checks ?? []).map((check) => `
+    <article class="release-check-row ${check.status.toLowerCase()}">
+      <span class="badge ${check.status === "PASS" ? "ok" : check.required ? "bad" : "warn"}">${escapeHtml(check.status)}</span>
+      <div><strong>${escapeHtml(check.label)}</strong><small>${escapeHtml(check.detail)}</small></div>
+      <em>${check.required ? "OBLIGATORIO" : "NO REQUERIDO"}</em>
+    </article>`).join("") || '<div class="item">Sin evaluacion disponible.</div>');
+}
+
+async function refreshReleaseStatus() {
+  const channel = document.getElementById("release-channel").value;
+  const payload = await loadJson(`${endpoints.releaseStatus}?channel=${encodeURIComponent(channel)}`);
+  if (payload && !payload.error) state.releaseStatus = payload;
+  renderReleaseReadiness();
+}
+
+async function runReleasePreflight() {
+  const channel = document.getElementById("release-channel").value;
+  const response = await postJson("/v1/release/preflight", { channel });
+  toast(response.ok ? `Preflight ${response.report.status}` : `Preflight rechazado: ${response.error}`);
+  await refreshReleaseStatus();
+}
+
+async function createReleaseCandidate() {
+  const response = await postJson("/v1/release/candidates", {});
+  toast(response.ok ? `Candidato ${response.candidate.id} creado` : `Liberacion bloqueada: ${response.error}`);
+  await refreshReleaseStatus();
+}
+
+async function createRecoverySnapshot() {
+  const response = await postJson("/v1/recovery/snapshots", {});
+  if (!response.ok) return toast(`Snapshot rechazado: ${response.error}`);
+  lastRecoverySnapshot = response.manifest;
+  setText("recovery-package", response.manifest.packageName);
+  setText("recovery-sha", response.manifest.sha256.slice(0, 16));
+  setText("recovery-integrity", "CREADO / SIN VERIFICAR");
+  toast("Snapshot local creado sin credenciales");
+}
+
+async function verifyRecoverySnapshot() {
+  if (!lastRecoverySnapshot?.packageName) return toast("Primero genere un snapshot en esta sesion");
+  const response = await postJson("/v1/recovery/snapshots/verify", { packageName: lastRecoverySnapshot.packageName });
+  setText("recovery-integrity", response.ok ? "INTEGRO" : "FALLO");
+  toast(response.ok ? "Snapshot verificado por SHA-256" : `Verificacion fallida: ${response.error ?? "hash_mismatch"}`);
 }
 
 function renderSession() {
@@ -2893,6 +2956,7 @@ function showView(name) {
     air: ["CONTROL DE DRONES", "Telemetria y comandos de simulacion."],
     logs: ["EVENTOS", "Registro local y cola de salida."],
     field: ["VALIDACION DE CAMPO", "Hardware, dispositivos, perdida de red, cola y central autorizado."],
+    release: ["LIBERACION CONTROLADA", "Preflight, recuperacion y bloqueo de despliegue por evidencia."],
     settings: ["CONFIGURACION DE MISION", "Datos, equipos, mapa, redes y seguridad."],
     plan: ["PLANIFICACION DE CAMPO", "Ruta, cobertura, validacion y publicacion CoT."],
     video: ["VIDEO EN VIVO", "Fuente demo rotulada, enlace, controles y grabacion local."],

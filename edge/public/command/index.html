@@ -32,6 +32,7 @@
           <button class="nav-button" type="button" data-view="modules"><span class="nav-icon">MOD</span><span>MODULOS</span></button>
           <button class="nav-button" type="button" data-view="logs"><span class="nav-icon">EVT</span><span>EVENTOS</span></button>
           <button class="nav-button" type="button" data-view="field"><span class="nav-icon">FLD</span><span>CAMPO</span></button>
+          <button class="nav-button" type="button" data-view="release"><span class="nav-icon">RLS</span><span>LIBERACION</span></button>
           <button class="nav-button nav-sos" type="button" data-view="sos"><span class="nav-icon">SOS</span><span>SOS</span></button>
         </nav>
         <div class="sidebar-footer">
@@ -1236,6 +1237,56 @@
           </div>
         </section>
 
+        <section class="view" id="view-release">
+          <div class="release-layout">
+            <section class="panel release-main">
+              <div class="section-head">
+                <div>
+                  <h3>PUERTA DE LIBERACION</h3>
+                  <p>Preflight persistente. Produccion permanece bloqueada sin campo, central y firma verificables.</p>
+                </div>
+                <span class="map-mode" id="release-status">SIN PREFLIGHT</span>
+              </div>
+              <div class="release-toolbar">
+                <label>Canal
+                  <select id="release-channel">
+                    <option value="development">Desarrollo local</option>
+                    <option value="pilot">Piloto de campo</option>
+                    <option value="production">Produccion</option>
+                  </select>
+                </label>
+                <button class="button primary" id="release-preflight" type="button">Ejecutar preflight</button>
+                <button class="button success" id="release-candidate" type="button">Crear candidato</button>
+              </div>
+              <div class="release-check-list" id="release-check-list"></div>
+            </section>
+            <aside class="release-side">
+              <section class="panel compact-panel">
+                <h3>DECISION</h3>
+                <div class="release-score"><strong id="release-score">0</strong><span>%</span></div>
+                <div class="sync-notice" id="release-declaration">Ejecute el preflight del canal deseado.</div>
+                <div class="metric-row"><span>Ultimo preflight</span><strong id="release-last">--</strong></div>
+                <div class="metric-row"><span>Candidato</span><strong id="release-latest-candidate">--</strong></div>
+              </section>
+              <section class="panel compact-panel">
+                <h3>RECUPERACION LOCAL</h3>
+                <p>Snapshot operativo sin credenciales, claves privadas ni certificados.</p>
+                <div class="release-recovery-actions">
+                  <button class="button" id="recovery-create" type="button">Crear snapshot</button>
+                  <button class="button" id="recovery-verify" type="button">Verificar snapshot</button>
+                </div>
+                <div class="metric-row"><span>Paquete</span><strong id="recovery-package">--</strong></div>
+                <div class="metric-row"><span>SHA-256</span><strong id="recovery-sha">--</strong></div>
+                <div class="metric-row"><span>Integridad</span><strong id="recovery-integrity">PENDIENTE</strong></div>
+              </section>
+              <section class="panel compact-panel warning-panel">
+                <h3>RESTAURACION CONTROLADA</h3>
+                <p>La consola verifica snapshots pero no sobrescribe datos en caliente. La restauracion exige detener Core, respaldar el estado actual y documentar responsable.</p>
+              </section>
+            </aside>
+          </div>
+        </section>
+
         <section class="view" id="view-logs">
           <div class="panel sync-console-panel">
             <div class="section-head">
@@ -1410,6 +1461,6 @@
       </form>
     </section>
 
-    <script src="/command/app.js?v=gate-29-field-validation-1" type="module"></script>
+    <script src="/command/app.js?v=gate-30-release-readiness-1" type="module"></script>
   </body>
 </html>
