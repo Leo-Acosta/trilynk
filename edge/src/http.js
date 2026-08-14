@@ -19,6 +19,7 @@ import { SecurityAuditLog } from "./security-audit.js";
 import { LocalFirewall, securityHeaders } from "./security-firewall.js";
 import { expiredSessionCookie, LocalAuthService, permissionsFor, sessionCookie } from "./auth.js";
 import { SecurityControlState } from "./security-control.js";
+import { OfflineSyncService } from "./offline-sync.js";
 
 const DEFAULT_OPERATION_EXPORT_RETENTION = {
   maxPackages: 12,
@@ -44,8 +45,11 @@ export function createApp({
   authRequired = false,
   operationExportDir = `${process.cwd()}/data/exports`,
   operationExportRetention = DEFAULT_OPERATION_EXPORT_RETENTION,
-  mapsDir = `${process.cwd()}/data/maps`
+  mapsDir = `${process.cwd()}/data/maps`,
+  syncService = null,
+  syncTransport = null
 }) {
+  const offlineSync = syncService ?? new OfflineSyncService({ store, transport: syncTransport });
   return http.createServer(async (req, res) => {
     try {
       await route({
@@ -68,7 +72,8 @@ export function createApp({
         authRequired,
         operationExportDir,
         operationExportRetention,
-        mapsDir
+        mapsDir,
+        offlineSync
       });
     } catch (error) {
       sendJson(res, 500, { error: "internal_error", detail: error.message });
@@ -96,7 +101,8 @@ async function route({
   authRequired,
   operationExportDir,
   operationExportRetention,
-  mapsDir
+  mapsDir,
+  offlineSync
 }) {
   const retentionPolicy = normalizeRetentionPolicy(operationExportRetention);
   const url = new URL(req.url ?? "/", "http://localhost");
@@ -217,7 +223,8 @@ async function route({
       firewall,
       securityControl,
       exports,
-      retentionPolicy
+      retentionPolicy,
+      sync: await offlineSync.status()
     });
     sendJson(res, 200, payload);
     return;
@@ -590,7 +597,52 @@ async function route({
   }
 
   if (req.method === "GET" && url.pathname === "/v1/outbox") {
-    sendJson(res, 200, { outbox: await store.listOutbox() });
+    sendJson(res, 200, { outbox: (await store.listOutbox()).map(publicOutboxEntry) });
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/v1/sync/status") {
+    const permission = requirePermission(authService, auth.session, "security:view");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    sendJson(res, 200, {
+      ...(await offlineSync.status()),
+      entries: (await store.listOutbox()).slice(-100).reverse().map(publicOutboxEntry)
+    });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/sync/run") {
+    const permission = requirePermission(authService, auth.session, "mission:configure");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const result = await offlineSync.run({ actor: auth.session.username });
+    securityAudit.record({
+      event: result.ok ? "offline_sync_completed" : "offline_sync_unavailable",
+      actor: auth.session.username,
+      processed: result.processed ?? 0,
+      reason: result.error
+    });
+    sendJson(res, result.ok ? 200 : 503, result);
+    return;
+  }
+
+  const retryMatch = url.pathname.match(/^\/v1\/sync\/outbox\/([^/]+)\/retry$/);
+  if (req.method === "POST" && retryMatch) {
+    const permission = requirePermission(authService, auth.session, "mission:configure");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const result = await offlineSync.retry(decodeURIComponent(retryMatch[1]), { actor: auth.session.username });
+    securityAudit.record({ event: "offline_sync_retry_requested", actor: auth.session.username, outboxId: retryMatch[1], ok: result.ok });
+    sendJson(res, result.ok ? 200 : 404, result);
+    return;
+  }
+
+  const conflictMatch = url.pathname.match(/^\/v1\/sync\/conflicts\/([^/]+)\/resolve$/);
+  if (req.method === "POST" && conflictMatch) {
+    const permission = requirePermission(authService, auth.session, "mission:configure");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const body = JSON.parse(await readBody(req, maxBodyBytes));
+    const result = await offlineSync.resolveConflict(decodeURIComponent(conflictMatch[1]), body.strategy, { actor: auth.session.username });
+    securityAudit.record({ event: "offline_sync_conflict_resolved", actor: auth.session.username, outboxId: conflictMatch[1], strategy: body.strategy, ok: result.ok });
+    sendJson(res, result.ok ? 200 : 422, result);
     return;
   }
 
@@ -1381,6 +1433,15 @@ async function sendJsonDownload(res, body, fileName) {
   res.end(`${JSON.stringify(body, null, 2)}\n`);
 }
 
+function publicOutboxEntry(entry) {
+  const { payload, ...safe } = entry;
+  return {
+    ...safe,
+    payloadStored: typeof payload === "string" && payload.length > 0,
+    payloadBytes: typeof payload === "string" ? Buffer.byteLength(payload, "utf8") : 0
+  };
+}
+
 function resolveOperationExportFile({ operationExportDir, packageName, wantsManifest }) {
   if (!/^trilynk-operation-\d+\.json$/.test(packageName)) {
     return { ok: false, statusCode: 400, error: "invalid_export_package_name" };
@@ -1409,13 +1470,15 @@ function buildSystemHealth({
   firewall,
   securityControl,
   exports,
-  retentionPolicy
+  retentionPolicy,
+  sync
 }) {
   const auditIntegrity = securityAudit.verifyChain();
   const auditSummary = securityAudit.summary();
   const firewallStatus = firewall.status();
   const controlStatus = securityControl.status();
   const retention = summarizeOperationRetention(exports, retentionPolicy);
+  const syncProblems = (sync.summary?.counts?.CONFLICT ?? 0) + (sync.summary?.counts?.FAILED ?? 0);
   const storage = {
     ok: true,
     status: "OK",
@@ -1436,7 +1499,8 @@ function buildSystemHealth({
     check("Firewall local", firewallStatus.mode === "LOCAL_ONLY", firewallStatus.mode ?? "--"),
     check("Sesion", Boolean(auth.session?.username), auth.session ? `${auth.session.username} / ${auth.session.role}` : "Sin sesion"),
     check("Mision", controlStatus.missionMode !== "LOCKED_DOWN", `${missionConfig.status ?? "DRAFT"} / plan ${missionPlan.status ?? "DRAFT"}`),
-    check("Custodia export", retention.pendingVerification === 0, `${retention.pendingVerification} paquetes pendientes de verificacion`)
+    check("Custodia export", retention.pendingVerification === 0, `${retention.pendingVerification} paquetes pendientes de verificacion`),
+    check("Cola offline", syncProblems === 0, `${sync.summary?.due ?? 0} listos / ${syncProblems} conflictos o fallos / ${sync.mode}`)
   ];
   const alerts = [];
   if (!auditIntegrity.ok) {
@@ -1450,6 +1514,9 @@ function buildSystemHealth({
   }
   if (controlStatus.missionMode === "LOCKED_DOWN") {
     alerts.push({ severity: "WARNING", message: "Mision en cierre operativo: solo acciones criticas permitidas" });
+  }
+  if (syncProblems > 0) {
+    alerts.push({ severity: "WARNING", message: `${syncProblems} elementos requieren reconciliacion de sincronizacion` });
   }
   if (alerts.length === 0) {
     alerts.push({ severity: "INFO", message: "Sin alertas operativas activas" });
@@ -1485,6 +1552,7 @@ function buildSystemHealth({
     },
     firewall: firewallStatus,
     securityControl: controlStatus,
+    sync,
     readiness: {
       status: failed > 0 ? "LOCKED" : warned > 0 || auditSummary.critical > 0 ? "DEGRADED" : "READY",
       score,

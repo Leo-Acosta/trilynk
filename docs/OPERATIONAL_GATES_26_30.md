@@ -5,8 +5,8 @@ Esta secuencia normaliza los GATES posteriores al cierre estable del mapa real.
 | GATE | Estado | Objetivo |
 |---|---|---|
 | 26 | COMPLETADO | Planificacion avanzada sobre PMTiles real |
-| 27 | SIGUIENTE | Sincronizacion offline-first y conflictos |
-| 28 | PENDIENTE | Gateway interoperable CoT / TAK |
+| 27 | COMPLETADO | Sincronizacion offline-first y conflictos |
+| 28 | SIGUIENTE | Gateway interoperable CoT / TAK |
 | 29 | PENDIENTE | Validacion de hardware de campo |
 | 30 | PENDIENTE | Resiliencia, release y despliegue controlado |
 

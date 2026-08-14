@@ -30,13 +30,13 @@ Actualizado: 2026-08-14
 
 ## Siguiente trabajo
 
-GATE 27 - sincronizacion offline-first y resolucion de conflictos:
+GATE 28 - gateway interoperable CoT / TAK:
 
-- cola durable de cambios locales;
-- revision base y deteccion de conflicto;
-- reintentos idempotentes;
-- reconciliacion visible para supervisor;
-- estado operativo sin conectividad central.
+- contrato de transporte central autenticado;
+- intercambio CoT compatible y acotado;
+- certificados y confianza del servidor;
+- receipts remotos y observabilidad de enlace;
+- pruebas contra un TAK Server autorizado.
 
 Antes de continuar desde una sesion nueva, comprobar este archivo, `git status`,
 `git log -3 --oneline`, `edge/public/command/build.json` y las validaciones anteriores.
@@ -50,3 +50,15 @@ Antes de continuar desde una sesion nueva, comprobar este archivo, `git status`,
   tramos; crear coberturas; validar persistencia y preparar publicacion CoT.
 - Revision monotona y auditoria granular activas en backend.
 - Validacion: 109/109 pruebas aprobadas y security scan aprobado.
+
+## GATE 27 - sincronizacion offline-first
+
+- Rama: `codex/gate-27-offline-sync`.
+- Build: `gate-27-offline-sync-1`.
+- Cola durable con payload local protegido, estados, intentos, backoff y receipts.
+- Deduplicacion por hash e idempotency key por elemento de outbox.
+- Conflictos de revision con resolucion `KEEP_LOCAL` o `ACCEPT_REMOTE`.
+- Consola visible de sincronizacion para supervisor/admin.
+- Modo honesto `LOCAL_ONLY` mientras no exista central configurado.
+- Entradas historicas sin payload quedan `BLOCKED`, nunca se presentan como enviables.
+- Validacion: 115/115 pruebas aprobadas, incluyendo concurrencia e indice local recuperable desde la cola durable.

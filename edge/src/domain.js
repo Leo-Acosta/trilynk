@@ -49,13 +49,25 @@ export function createStoredEvent({ payload, source = "local", receivedAt = nowI
   };
 }
 
-export function createOutboxEntry(storedEvent) {
+export function createOutboxEntry(storedEvent, { baseRevision = null } = {}) {
+  const createdAt = nowIso();
   return {
     id: `edge-outbox-${storedEvent.hash.slice(0, 16)}`,
     eventId: storedEvent.id,
+    eventHash: storedEvent.hash,
+    contentType: storedEvent.contentType,
+    payload: storedEvent.payload,
     priority: "P2_OPERATIONAL",
     status: "PENDING",
-    createdAt: nowIso()
+    attemptCount: 0,
+    nextAttemptAt: createdAt,
+    lastAttemptAt: null,
+    lastError: null,
+    baseRevision,
+    remoteRevision: null,
+    receipt: null,
+    createdAt,
+    updatedAt: createdAt
   };
 }
 

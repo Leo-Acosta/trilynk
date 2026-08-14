@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>TRILYNK Command</title>
     <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
-    <link rel="stylesheet" href="/command/styles.css?v=gate-26-planning-2">
+    <link rel="stylesheet" href="/command/styles.css?v=gate-27-offline-sync-1">
   </head>
   <body>
     <div class="shell">
@@ -30,6 +30,7 @@
           <button class="nav-button" type="button" data-view="links"><span class="nav-icon">LNK</span><span>ENLACES</span></button>
           <button class="nav-button" type="button" data-view="air"><span class="nav-icon">AIR</span><span>DRONES</span></button>
           <button class="nav-button" type="button" data-view="modules"><span class="nav-icon">MOD</span><span>MODULOS</span></button>
+          <button class="nav-button" type="button" data-view="logs"><span class="nav-icon">EVT</span><span>EVENTOS</span></button>
           <button class="nav-button nav-sos" type="button" data-view="sos"><span class="nav-icon">SOS</span><span>SOS</span></button>
         </nav>
         <div class="sidebar-footer">
@@ -1192,6 +1193,28 @@
         </section>
 
         <section class="view" id="view-logs">
+          <div class="panel sync-console-panel">
+            <div class="section-head">
+              <div>
+                <h3>Sincronizacion offline-first</h3>
+                <p>Cola durable local, reintentos idempotentes y conflictos de revision.</p>
+              </div>
+              <div class="export-actions">
+                <span class="map-mode" id="sync-mode">LOCAL ONLY</span>
+                <button class="button primary" id="sync-run" type="button">Sincronizar ahora</button>
+              </div>
+            </div>
+            <div class="sync-summary">
+              <span><small>Pendientes</small><strong id="sync-pending">--</strong></span>
+              <span><small>Reintentos</small><strong id="sync-retry">--</strong></span>
+              <span><small>Entregados</small><strong id="sync-delivered">--</strong></span>
+              <span><small>Conflictos</small><strong id="sync-conflicts">--</strong></span>
+              <span><small>Fallidos</small><strong id="sync-failed">--</strong></span>
+              <span><small>Listos ahora</small><strong id="sync-due">--</strong></span>
+            </div>
+            <div class="sync-notice" id="sync-notice">Operando localmente. Ningun dato depende de la conexion central.</div>
+            <div class="sync-entry-list" id="sync-entry-list"></div>
+          </div>
           <div class="panel operation-export-panel">
             <div class="section-head">
               <div>
@@ -1336,6 +1359,6 @@
       </form>
     </section>
 
-    <script src="/command/app.js?v=gate-26-planning-2" type="module"></script>
+    <script src="/command/app.js?v=gate-27-offline-sync-1" type="module"></script>
   </body>
 </html>

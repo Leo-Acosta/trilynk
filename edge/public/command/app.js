@@ -15,7 +15,7 @@ import {
   upsertCoverageZone
 } from "./plan-editing.js";
 
-const CLIENT_BUILD = "gate-26-planning-2";
+const CLIENT_BUILD = "gate-27-offline-sync-1";
 
 const endpoints = {
   session: "/v1/auth/session",
@@ -56,7 +56,8 @@ const endpoints = {
   telemetry: "/v1/air/telemetry",
   airAudit: "/v1/air/audit",
   events: "/v1/events",
-  outbox: "/v1/outbox"
+  outbox: "/v1/outbox",
+  sync: "/v1/sync/status"
 };
 
 let autoRefresh = true;
@@ -140,6 +141,8 @@ document.getElementById("operation-apply-retention").addEventListener("click", a
 document.getElementById("audit-apply-filter").addEventListener("click", refreshAuditConsole);
 document.getElementById("audit-export").addEventListener("click", exportAuditLog);
 document.getElementById("system-health-refresh").addEventListener("click", refreshSystemHealth);
+document.getElementById("sync-run").addEventListener("click", runOfflineSync);
+document.getElementById("sync-entry-list").addEventListener("click", handleSyncEntryAction);
 document.getElementById("compass-activate").addEventListener("click", activateCompass);
 document.getElementById("compass-demo").addEventListener("click", enableCompassDemo);
 document.getElementById("compass-heading-input").addEventListener("input", updateCompassDemoHeading);
@@ -363,6 +366,7 @@ async function renderAll() {
   renderSystemHealth();
   renderAudit();
   renderEvents();
+  renderOfflineSync();
   renderOperationHistory();
   renderAuditConsole();
 }
@@ -1746,6 +1750,56 @@ function renderEvents() {
       <div>Prioridad: ${escapeHtml(entry.priority ?? "--")}</div>
     </div>
   `);
+}
+
+function renderOfflineSync() {
+  const sync = state.sync ?? {};
+  const counts = sync.summary?.counts ?? {};
+  setText("sync-mode", sync.mode ?? "LOCAL_ONLY");
+  setText("sync-pending", String(counts.PENDING ?? 0));
+  setText("sync-retry", String(counts.RETRY ?? 0));
+  setText("sync-delivered", String(counts.DELIVERED ?? 0));
+  setText("sync-conflicts", String(counts.CONFLICT ?? 0));
+  setText("sync-failed", String((counts.FAILED ?? 0) + (counts.BLOCKED ?? 0)));
+  setText("sync-due", String(sync.summary?.due ?? 0));
+  setText("sync-notice", sync.centralConfigured
+    ? "Central configurado. Los envios usan clave idempotente y confirmacion explicita."
+    : "Operacion LOCAL ONLY: la cola queda persistida y no se pierde al reiniciar. Configure un central antes de transmitir.");
+  const entries = sync.entries ?? [];
+  setHtml("sync-entry-list", entries.length ? entries.map((entry) => {
+    const retryable = ["FAILED", "RETRY"].includes(entry.status) || (entry.status === "BLOCKED" && entry.payloadStored);
+    const conflict = entry.status === "CONFLICT";
+    return `<article class="sync-entry">
+      <span><strong>${escapeHtml(entry.eventId ?? entry.id)}</strong><small>${escapeHtml(entry.id)} / intento ${entry.attemptCount ?? 0}</small></span>
+      <span class="badge ${entry.status === "DELIVERED" ? "ok" : conflict || entry.status === "FAILED" ? "bad" : "warn"}">${escapeHtml(entry.status ?? "PENDING")}</span>
+      ${retryable ? `<button class="button" type="button" data-sync-action="retry" data-sync-id="${escapeHtml(entry.id)}">Reintentar</button>` : ""}
+      ${conflict ? `<button class="button" type="button" data-sync-action="keep" data-sync-id="${escapeHtml(entry.id)}">Conservar local</button><button class="button danger" type="button" data-sync-action="remote" data-sync-id="${escapeHtml(entry.id)}">Aceptar central</button>` : ""}
+    </article>`;
+  }).join("") : '<div class="item">Cola vacia</div>');
+}
+
+async function runOfflineSync() {
+  const response = await postJson("/v1/sync/run", {});
+  toast(response.ok
+    ? `Sincronizacion completada: ${response.processed ?? 0} elementos`
+    : response.error === "central_not_configured"
+      ? "Central no configurado. La cola local permanece protegida."
+      : `Sincronizacion no disponible: ${response.error ?? "error"}`);
+  await refresh();
+}
+
+async function handleSyncEntryAction(event) {
+  const button = event.target.closest("[data-sync-action]");
+  if (!button) return;
+  const id = encodeURIComponent(button.dataset.syncId);
+  const action = button.dataset.syncAction;
+  const response = action === "retry"
+    ? await postJson(`/v1/sync/outbox/${id}/retry`, {})
+    : await postJson(`/v1/sync/conflicts/${id}/resolve`, {
+        strategy: action === "keep" ? "KEEP_LOCAL" : "ACCEPT_REMOTE"
+      });
+  toast(response.ok ? "Estado de sincronizacion actualizado" : `Accion rechazada: ${response.error}`);
+  await refresh();
 }
 
 function renderAuditConsole() {
