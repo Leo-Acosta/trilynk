@@ -2,9 +2,30 @@
 
 Tres redes. Una sola operacion.
 
-TRILYNK es una plataforma privada de conciencia situacional para Android, pensada para operar con red local IP, canal LoRa de respaldo y backhaul opcional. Este repositorio inicia un cliente clean-room compatible con un subconjunto documentado de Cursor on Target (CoT), sin depender de ATAK, de su APK, plugins, iconos, recursos ni codigo fuente.
+TRILYNK es una plataforma privada de conciencia situacional para Android y web local, pensada para operar con red local IP, canal LoRa de respaldo y backhaul opcional. El cliente es una implementacion clean-room compatible con un subconjunto documentado de Cursor on Target (CoT), sin depender de ATAK, de su APK, plugins, iconos, recursos ni codigo fuente.
 
-El prompt maestro reformulado, especificacion funcional, sistema de diseno, contrato de interacciones y renders de referencia estan preservados en `docs/specs/` y `docs/renders/`. La alineacion vigente del repositorio esta en `docs/master-prompt-alignment.md`.
+## Direccion vigente
+
+Desde el 2026-08-15, la fuente rectora es
+`docs/specs/TRILYNK_PROMPT_MAESTRO_INTEGRADO.docx`. Su custodia, hash,
+precedencia, nueva secuencia GATE 0-17 y estado de adopcion estan en
+`docs/MASTER_PROMPT_INTEGRATED.md`.
+
+El dossier de arquitectura previa a TRILYNK CONTINUUM esta en
+`docs/continuum/00_INDEX.md`. La numeracion GATE 25-31 permanece como historia
+de construccion, pero no dirige el trabajo futuro.
+
+Baseline reproducido al adoptar el documento:
+
+- Web/Core Edge: 147 pruebas aprobadas y escaneo de seguridad aprobado.
+- Android: compilacion Kotlin, pruebas, lint y `assembleDebug` aprobados con el
+  toolchain portable del proyecto.
+- Cartografia: paquetes offline de Buenos Aires de 10 km y 50 km verificados.
+- Pendiente real: evidencia fisica de responsive, GPS, brujula, lifecycle y
+  comunicaciones E2E.
+
+Las especificaciones y renders historicos siguen preservados en `docs/specs/`
+y `docs/renders/` como antecedentes controlados.
 
 ## Que no es
 

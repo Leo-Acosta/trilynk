@@ -1,5 +1,9 @@
 # Alineacion con prompt maestro TRILYNK
 
+> Documento historico. La alineacion vigente desde 2026-08-15 esta en
+> `docs/MASTER_PROMPT_INTEGRATED.md` y toma como fuente rectora
+> `docs/specs/TRILYNK_PROMPT_MAESTRO_INTEGRADO.docx`.
+
 Fecha: 2026-08-12
 
 ## Fuente incorporada

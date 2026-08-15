@@ -1,6 +1,26 @@
 # TRILYNK - Estado de continuidad
 
-Actualizado: 2026-08-14
+Actualizado: 2026-08-15
+
+## Direccion integrada vigente
+
+El documento `docs/specs/TRILYNK_PROMPT_MAESTRO_INTEGRADO.docx`, con SHA-256
+`65253f672c0f33cb86030d30b29c1fb3f610539bc612637d89d9361191ad1f4d`,
+es la fuente rectora desde esta fecha. La ejecucion futura usa GATE 0-17 segun
+`docs/MASTER_PROMPT_INTEGRATED.md`.
+
+Las entradas GATE 25-31 de este archivo son evidencia historica y no se
+renumeran ni eliminan. El baseline de adopcion corresponde a la rama
+`codex/gate-31-deployment-drill`, commit `27037e9`, con 147 pruebas web
+aprobadas, escaneo de seguridad aprobado y Android compilado, probado,
+analizado por lint y ensamblado con toolchain portable.
+
+Prioridad de continuidad:
+
+1. Cerrar GATE 2 con evidencia reproducible en telefono y tableta.
+2. Cerrar GATE 4 y GATE 5 con GPS y brujula fisicos.
+3. Implementar GATE 6 como contrato PNT con procedencia e incertidumbre.
+4. Mantener GATE 17 CONTINUUM en NO-GO hasta completar esos prerequisitos.
 
 ## Punto estable
 
