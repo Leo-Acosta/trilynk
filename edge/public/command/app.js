@@ -14,8 +14,21 @@ import {
   updateWaypoint,
   upsertCoverageZone
 } from "./plan-editing.js";
+import { createResponsiveShell } from "./responsive-shell.js";
+import {
+  CAMERA_MODE,
+  distanceToBoundsKm,
+  GPS_STATUS,
+  gpsStatusAfterEvent,
+  isFreshGpsSample,
+  pointInBounds,
+  sampleAgeMs
+} from "./gps-domain.js";
+import { smallestVerifiedMapForPoint, validateMapCatalog, verifiedFallback } from "./map-catalog.js";
 
-const CLIENT_BUILD = "gate-31-deployment-drill-1";
+const CLIENT_BUILD = "gate-32-field-shell-3";
+const MAP_STATUS_RETRY_DELAYS_MS = [0, 400, 1200];
+const MAP_RENDER_RETRY_DELAYS_MS = [0, 600, 1600];
 
 const endpoints = {
   session: "/v1/auth/session",
@@ -43,6 +56,7 @@ const endpoints = {
   maps: "/v1/maps/status",
   mapsDiagnostics: "/v1/maps/diagnostics",
   mapsPrepare: "/v1/maps/prepare",
+  mapsActivate: "/v1/maps/activate",
   location: "/v1/location/status",
   locationRecord: "/v1/location/records",
   locationAudit: "/v1/location/audit",
@@ -97,21 +111,28 @@ const compassState = {
   listener: null
 };
 const locationState = {
-  mode: "DEMO",
+  mode: GPS_STATUS.OFF,
   permission: "PENDIENTE",
   source: "demo",
   current: null,
   watchId: null,
   follow: false,
+  cameraMode: CAMERA_MODE.LIBRE,
   lastError: "--",
   support: "NO VERIFICADO",
   secureContext: window.isSecureContext ? "SEGURO" : "NO SEGURO"
 };
 const mapAdapter = createDemoMapAdapter("mission-map");
-const offlineMap = createOfflineMapGuard({ containerId: "offline-map-layer" });
+const offlineMap = createOfflineMapGuard({ containerId: "offline-map-layer", onUserPan: suspendGpsFollowByUser });
 const planOfflineMap = createOfflineMapGuard({
   containerId: "plan-offline-map-layer",
   onMapClick: addPlanWaypointFromMap
+});
+const responsiveShell = createResponsiveShell({
+  onMapResize: () => {
+    offlineMap.resize();
+    planOfflineMap.resize();
+  }
 });
 
 document.querySelectorAll(".nav-button").forEach((button) => {
@@ -167,11 +188,16 @@ document.getElementById("gps-activate-panel").addEventListener("click", activate
 document.getElementById("gps-diagnostic").addEventListener("click", diagnoseGps);
 document.getElementById("gps-center").addEventListener("click", centerOnOperator);
 document.getElementById("gps-follow").addEventListener("click", toggleGpsFollow);
+document.getElementById("gps-camera-mode").addEventListener("click", cycleGpsCameraMode);
 document.getElementById("gps-register").addEventListener("click", registerCurrentGps);
 document.getElementById("gps-register-panel").addEventListener("click", registerCurrentGps);
 document.getElementById("map-zoom-in").addEventListener("click", () => offlineMap.zoomIn());
 document.getElementById("map-zoom-out").addEventListener("click", () => offlineMap.zoomOut());
 document.getElementById("map-prepare-current").addEventListener("click", prepareCurrentOfflineMap);
+document.getElementById("map-keep-view").addEventListener("click", () => { locationState.follow = false; locationState.cameraMode = CAMERA_MODE.LIBRE; renderLocationStatus(); });
+document.getElementById("map-auto-package").addEventListener("click", selectBestMapForCurrentGps);
+document.getElementById("map-package-select").addEventListener("change", selectMapPackage);
+document.getElementById("field-sos").addEventListener("click", () => showView("sos"));
 document.getElementById("sos-form").addEventListener("submit", sendSos);
 document.getElementById("sos-form-secondary").addEventListener("submit", sendSos);
 document.getElementById("sos-open-map").addEventListener("click", () => showView("overview"));
@@ -222,9 +248,11 @@ document.querySelectorAll(".touch-keyboard button").forEach((button) => {
 showView("overview");
 initialize();
 setInterval(tickAirEnduranceClock, 1000);
+setInterval(refreshGpsFreshness, 1000);
 setInterval(checkClientBuild, 30_000);
 
 async function initialize() {
+  registerServiceWorker();
   await checkClientBuild();
   const session = await loadJson(endpoints.session, { silentAuth: true });
   if (session?.session) {
@@ -268,7 +296,7 @@ async function performRefresh() {
   setSession(sessionPayload.session);
   state.session = sessionPayload;
 
-  const mapsPayload = await loadJson(endpoints.maps);
+  const mapsPayload = await loadMapStatusResilient();
   if (mapsPayload && !mapsPayload.error) {
     state.maps = mapsPayload;
   } else if (!state.maps) {
@@ -341,6 +369,20 @@ async function loadJson(url, { silentAuth = false } = {}) {
   } catch (error) {
     return { error: "network_error", reason: error.message, url };
   }
+}
+
+async function loadMapStatusResilient() {
+  let lastFailure = null;
+  for (const delayMs of MAP_STATUS_RETRY_DELAYS_MS) {
+    if (delayMs > 0) await delay(delayMs);
+    const payload = await loadJson(endpoints.maps);
+    if (payload && !payload.error && payload.offlineReady === true && payload.activeMap?.type === "PMTILES") {
+      return payload;
+    }
+    if (payload && !payload.error) return payload;
+    lastFailure = payload;
+  }
+  return state.maps?.offlineReady ? state.maps : lastFailure;
 }
 
 function handleSessionExpired(silentAuth) {
@@ -648,34 +690,51 @@ function renderOperationalSummary() {
 function renderLocationStatus() {
   const backend = state.location ?? {};
   const latest = locationState.current ?? backend.latest ?? null;
-  const source = latest ? locationState.source || backend.source : backend.source ?? "demo";
-  const isReal = source === "browser-gps" || locationState.mode === "GPS_REAL";
-  const gpsLabel = locationState.mode === "SOLICITANDO"
-    ? "GPS SOLICITANDO"
-    : isReal
-      ? "GPS REAL ACTIVO"
-      : locationState.mode === "NO_DISPONIBLE"
-        ? "GPS NO DISPONIBLE"
-        : backend.status === "GPS_DEMO"
-          ? "GPS DEMO"
-          : "GPS NO DISPONIBLE";
+  const isReal = isFreshGpsSample(latest) && locationState.mode === GPS_STATUS.TRACKING;
+  const labels = {
+    [GPS_STATUS.OFF]: "GPS APAGADO",
+    [GPS_STATUS.REQUESTING_PERMISSION]: "GPS SOLICITANDO PERMISO",
+    [GPS_STATUS.ACQUIRING]: "GPS ADQUIRIENDO",
+    [GPS_STATUS.TRACKING]: "GPS REAL ACTIVO",
+    [GPS_STATUS.STALE]: "GPS STALE",
+    [GPS_STATUS.DENIED]: "GPS DENEGADO",
+    [GPS_STATUS.UNAVAILABLE]: "GPS NO DISPONIBLE",
+    [GPS_STATUS.INSECURE_CONTEXT]: "GPS CONTEXTO INSEGURO",
+    [GPS_STATUS.ERROR]: "GPS ERROR",
+    [GPS_STATUS.SIMULATED]: "GPS SIMULADO"
+  };
+  const gpsLabel = labels[locationState.mode] ?? "GPS NO DISPONIBLE";
   setText("gps-status", gpsLabel);
   setText("map-gps-mode", gpsLabel);
-  setText("gps-source-state", locationState.mode === "SOLICITANDO" ? "SOLICITANDO" : isReal ? "GPS REAL" : backend.sourceLabel ?? "DEMO");
+  setText("gps-source-state", isReal ? "GPS REAL" : locationState.mode);
   setText("gps-permission-state", locationState.permission);
   setText("gps-lat", latest?.lat != null ? formatCoord(latest.lat) : "--");
   setText("gps-lon", latest?.lon != null ? formatCoord(latest.lon) : "--");
   setText("gps-accuracy", latest?.accuracy != null ? `${Math.round(latest.accuracy)} m` : "--");
-  setText("gps-timestamp", latest?.timestamp ? formatTime(latest.timestamp) : latest?.createdAt ? formatTime(latest.createdAt) : "--");
-  setText("gps-follow-state", locationState.follow ? "ON" : "OFF");
+  const age = latest ? sampleAgeMs(latest) : Infinity;
+  setText("gps-timestamp", latest?.timestamp ? `${formatTime(latest.timestamp)} / ${Number.isFinite(age) ? `${Math.round(age / 1000)} s` : "--"}` : latest?.createdAt ? formatTime(latest.createdAt) : "--");
+  setText("gps-follow-state", `${locationState.cameraMode}${locationState.follow ? " / ON" : " / OFF"}`);
   setText("gps-secure-state", `${locationState.secureContext} / ${locationState.support}`);
   setText("gps-error-state", locationState.lastError);
-  document.getElementById("gps-source-state").className = `badge ${isReal ? "ok" : locationState.mode === "NO_DISPONIBLE" ? "bad" : "warn"}`;
+  document.getElementById("gps-source-state").className = `badge ${isReal ? "ok" : [GPS_STATUS.DENIED, GPS_STATUS.UNAVAILABLE, GPS_STATUS.INSECURE_CONTEXT, GPS_STATUS.ERROR].includes(locationState.mode) ? "bad" : "warn"}`;
+  setText("gps-camera-mode", locationState.cameraMode.replace("_", " "));
+  renderGpsCoverage(latest);
+}
+
+function renderGpsCoverage(latest) {
+  const warning = document.getElementById("map-coverage-warning");
+  const bounds = activeMapBounds();
+  if (!warning || !latest || !bounds || pointInBounds(latest, bounds)) {
+    warning?.classList.add("is-hidden");
+    return;
+  }
+  warning.classList.remove("is-hidden");
+  setText("map-coverage-distance", `Distancia aproximada al limite: ${distanceToBoundsKm(latest, bounds).toFixed(1)} km`);
 }
 
 async function renderMapStatus() {
   let maps = state.maps;
-  if (!maps || maps.error) maps = await loadJson(endpoints.maps);
+  if (!maps || maps.error) maps = await loadMapStatusResilient();
   if (!maps || maps.error) {
     maps = state.maps ?? {};
   } else {
@@ -698,7 +757,7 @@ async function renderMapStatus() {
     setText("map-renderer-mode", "PMTILES");
     setText("map-offline-mode", "CARGANDO MAPA OFFLINE");
     setText("map-offline-state", "PMTILES ACTIVO");
-    const loaded = await offlineMap.load(maps);
+    const loaded = await loadOfflineMapResilient(offlineMap, maps);
     active = loaded.ok;
     if (!active && loaded.reason) {
       console.warn("TRILYNK offline map fallback", loaded.reason);
@@ -757,6 +816,60 @@ async function renderMapStatus() {
   setHtml("map-layer-list", layers.length > 0
     ? layers.slice(0, 12).map((layer) => `<span>${escapeHtml(layer)}</span>`).join("")
     : "<span>sin capas preparadas</span>");
+  renderMapCatalog(maps);
+}
+
+function renderMapCatalog(maps) {
+  const select = document.getElementById("map-package-select");
+  if (!select) return;
+  const validation = validateMapCatalog(maps.catalog);
+  const packages = validation.ok ? maps.catalog.packages : [];
+  const selected = maps.selectedMapId || sessionStorage.getItem("trilynk.map.package") || maps.catalog?.activeId || "";
+  select.innerHTML = packages.length
+    ? packages.map((entry) => `<option value="${escapeHtml(entry.id)}"${entry.id === selected ? " selected" : ""}>${escapeHtml(entry.name)} / ${(entry.sizeBytes / 1024 / 1024).toFixed(1)} MB / z${entry.minZoom}-${entry.maxZoom} / ${escapeHtml(entry.status)}</option>`).join("")
+    : "<option value=\"\">Catalogo no disponible</option>";
+  select.disabled = packages.length === 0;
+}
+
+function activeMapBounds() {
+  const prepared = state.maps?.activePreparedMap;
+  if (prepared?.bbox) return prepared.bbox;
+  const selected = (state.maps?.catalog?.packages ?? []).find((entry) => entry.id === document.getElementById("map-package-select")?.value)
+    ?? verifiedFallback(state.maps?.catalog, state.maps?.catalog?.activeId);
+  return selected?.bounds ? { west: selected.bounds[0], south: selected.bounds[1], east: selected.bounds[2], north: selected.bounds[3] } : null;
+}
+
+async function selectMapPackage(event) {
+  const id = event.currentTarget.value;
+  if (!id) return toast("Paquete no disponible");
+  const result = await postJson(endpoints.mapsActivate, { packageId: id });
+  if (!result.ok) {
+    toast(`Paquete rechazado: ${result.error ?? "integridad no verificada"}`);
+    renderMapCatalog(state.maps ?? {});
+    return;
+  }
+  sessionStorage.setItem("trilynk.map.package", id);
+  toast(`Paquete activo: ${result.package.name}`);
+  await refresh();
+}
+
+async function selectBestMapForCurrentGps() {
+  if (!locationState.current) return toast("No hay posicion GPS para seleccionar cobertura");
+  const best = smallestVerifiedMapForPoint(state.maps?.catalog, locationState.current);
+  if (!best) return toast("Ningun paquete verificado cubre esta ubicacion");
+  const select = document.getElementById("map-package-select");
+  if (select) select.value = best.id;
+  await selectMapPackage({ currentTarget: { value: best.id } });
+}
+
+async function loadOfflineMapResilient(adapter, maps) {
+  let result = { ok: false, reason: "map_load_not_started" };
+  for (const delayMs of MAP_RENDER_RETRY_DELAYS_MS) {
+    if (delayMs > 0) await delay(delayMs);
+    result = await adapter.load(maps);
+    if (result.ok) return result;
+  }
+  return result;
 }
 
 function renderCompass() {
@@ -1460,7 +1573,7 @@ async function performPlanOfflineMapSync() {
   }
   setText("plan-map-mode", "CARGANDO PMTILES");
   setText("plan-map-health", "MAPA: CARGANDO");
-  const result = await planOfflineMap.load(maps);
+  const result = await loadOfflineMapResilient(planOfflineMap, maps);
   if (!result.ok) {
     fallback?.classList.add("is-visible");
     setPlanMapHealth(false, `ERROR: ${result.reason ?? "carga"}`);
@@ -2330,7 +2443,7 @@ async function activateGpsReal() {
   locationState.support = "geolocation" in navigator ? "SOPORTADO" : "NO SOPORTADO";
   locationState.secureContext = window.isSecureContext ? "SEGURO" : "NO SEGURO";
   if (!navigator.geolocation) {
-    locationState.mode = "NO_DISPONIBLE";
+    locationState.mode = gpsStatusAfterEvent(locationState.mode, "NOT_SUPPORTED");
     locationState.permission = "NO SOPORTADO";
     locationState.source = "unavailable";
     locationState.lastError = "navigator.geolocation ausente";
@@ -2340,7 +2453,7 @@ async function activateGpsReal() {
     return;
   }
   if (!window.isSecureContext) {
-    locationState.mode = "NO_DISPONIBLE";
+    locationState.mode = gpsStatusAfterEvent(locationState.mode, "INSECURE");
     locationState.permission = "BLOQUEADO";
     locationState.lastError = "contexto no seguro";
     await auditLocation("gps_insecure_context", { reason: "window.isSecureContext=false" });
@@ -2348,11 +2461,18 @@ async function activateGpsReal() {
     toast("GPS bloqueado: el navegador exige contexto seguro. Usa http://127.0.0.1 o HTTPS.");
     return;
   }
-  locationState.mode = "SOLICITANDO";
+  locationState.mode = gpsStatusAfterEvent(locationState.mode, "ACTIVATE");
   locationState.source = "browser-gps";
   locationState.lastError = "esperando lectura del navegador";
   renderLocationStatus();
   await updateGeoPermission();
+  if (locationState.permission === "DENIED") {
+    locationState.mode = gpsStatusAfterEvent(locationState.mode, "PERMISSION_DENIED");
+    renderLocationStatus();
+    toast("Permiso GPS denegado. Habilitalo en la configuracion del navegador.");
+    return;
+  }
+  locationState.mode = gpsStatusAfterEvent(locationState.mode, "PERMISSION_GRANTED");
   if (locationState.watchId != null) {
     toast("GPS real ya esta activo");
     return;
@@ -2385,7 +2505,7 @@ async function updateGeoPermission() {
 }
 
 function handleGpsPosition(position) {
-  locationState.mode = "GPS_REAL";
+  locationState.mode = gpsStatusAfterEvent(locationState.mode, "POSITION");
   locationState.permission = "GRANTED";
   locationState.source = "browser-gps";
   locationState.lastError = "--";
@@ -2402,13 +2522,20 @@ function handleGpsPosition(position) {
   renderLocationStatus();
   mapAdapter.render(state.mission?.records ?? []);
   offlineMap.updateOperator(locationState.current);
+  if (locationState.cameraMode === CAMERA_MODE.RUMBO_ARRIBA && Number.isFinite(Number(locationState.current.heading))) {
+    offlineMap.setBearing(locationState.current.heading);
+  } else if (locationState.cameraMode === CAMERA_MODE.RUMBO_ARRIBA) {
+    locationState.cameraMode = CAMERA_MODE.SEGUIR;
+    locationState.follow = true;
+    toast("Rumbo GPS no disponible; seguimiento norte-arriba activo");
+  }
   if (locationState.follow) {
     centerOnOperator({ silent: true });
   }
 }
 
 async function handleGpsError(error) {
-  locationState.mode = "NO_DISPONIBLE";
+  locationState.mode = gpsStatusAfterEvent(locationState.mode, error.code === error.PERMISSION_DENIED ? "PERMISSION_DENIED" : "FAILURE");
   locationState.source = "unavailable";
   locationState.permission = error.code === error.PERMISSION_DENIED ? "DENIED" : locationState.permission;
   locationState.lastError = gpsErrorLabel(error);
@@ -2448,6 +2575,13 @@ function centerOnOperator({ silent = false } = {}) {
     if (!silent) toast("No hay ubicacion GPS real para centrar");
     return;
   }
+  const bounds = activeMapBounds();
+  if (bounds && !pointInBounds(locationState.current, bounds)) {
+    renderGpsCoverage(locationState.current);
+    if (!silent) toast(`GPS valido fuera de cobertura offline (${distanceToBoundsKm(locationState.current, bounds).toFixed(1)} km)`);
+    return;
+  }
+  if (!locationState.follow) locationState.cameraMode = CAMERA_MODE.CENTRAR;
   if (!offlineMap.center(locationState.current)) {
     mapAdapter.render([...(state.mission?.records ?? []), {
       label: "Operador",
@@ -2457,14 +2591,42 @@ function centerOnOperator({ silent = false } = {}) {
       lon: locationState.current.lon
     }]);
   }
-  if (!silent) toast("Mapa centrado en operador sobre fallback demo");
+  if (!silent) toast("Mapa centrado en el operador");
 }
 
 function toggleGpsFollow() {
   locationState.follow = !locationState.follow;
-  setText("gps-follow-state", locationState.follow ? "ON" : "OFF");
+  locationState.cameraMode = locationState.follow ? CAMERA_MODE.SEGUIR : CAMERA_MODE.LIBRE;
+  renderLocationStatus();
   toast(locationState.follow ? "Seguimiento de operador activado" : "Seguimiento de operador detenido");
   if (locationState.follow) centerOnOperator({ silent: true });
+}
+
+function cycleGpsCameraMode() {
+  const modes = [CAMERA_MODE.LIBRE, CAMERA_MODE.CENTRAR, CAMERA_MODE.SEGUIR, CAMERA_MODE.RUMBO_ARRIBA];
+  locationState.cameraMode = modes[(modes.indexOf(locationState.cameraMode) + 1) % modes.length];
+  locationState.follow = [CAMERA_MODE.SEGUIR, CAMERA_MODE.RUMBO_ARRIBA].includes(locationState.cameraMode);
+  if (locationState.cameraMode !== CAMERA_MODE.LIBRE) centerOnOperator({ silent: true });
+  renderLocationStatus();
+  toast(`Camara GPS: ${locationState.cameraMode.replace("_", " ")}`);
+}
+
+function suspendGpsFollowByUser() {
+  if (!locationState.follow) return;
+  locationState.follow = false;
+  locationState.cameraMode = CAMERA_MODE.LIBRE;
+  renderLocationStatus();
+  toast("Seguimiento suspendido por exploracion manual. Pulsa Seguir para reanudar.");
+}
+
+function refreshGpsFreshness() {
+  if (locationState.mode === GPS_STATUS.TRACKING && !isFreshGpsSample(locationState.current)) {
+    locationState.mode = gpsStatusAfterEvent(locationState.mode, "SAMPLE_STALE");
+    locationState.follow = false;
+    locationState.cameraMode = CAMERA_MODE.LIBRE;
+    locationState.lastError = "muestra GPS vencida";
+    renderLocationStatus();
+  }
 }
 
 async function registerCurrentGps() {
@@ -2674,24 +2836,33 @@ function setLoginStatus(message) {
   if (target) target.textContent = message;
 }
 
-function createOfflineMapGuard({ containerId = "offline-map-layer", onMapClick = null } = {}) {
+function createOfflineMapGuard({ containerId = "offline-map-layer", onMapClick = null, onUserPan = null } = {}) {
   let runtime = null;
   let importFailure = "";
+  let importAttempt = 0;
+  let lastImportFailureAt = 0;
   const fallback = {
     async load() {
       if (runtime) return runtime.load(...arguments);
-      if (importFailure) return { ok: false, reason: importFailure };
+      if (importFailure && Date.now() - lastImportFailureAt < 500) {
+        return { ok: false, reason: importFailure };
+      }
       try {
-        const module = await import("./offline-map.js?v=gate-26-planning-1");
+        importAttempt += 1;
+        const module = await import(`./offline-map.js?v=gate-32-field-shell-3&r=${importAttempt}`);
         runtime = module.createOfflineMapRuntime({
           containerId,
           onEvent: auditMapEvent,
-          onMapClick
+          onMapClick,
+          onUserPan
         });
+        importFailure = "";
+        lastImportFailureAt = 0;
         return runtime.load(...arguments);
       } catch (error) {
         console.warn("TRILYNK offline map disabled", error);
         importFailure = error.message;
+        lastImportFailureAt = Date.now();
         await auditMapEvent("offline_map_module_failed", { reason: error.message });
         return { ok: false, reason: error.message };
       }
@@ -2707,6 +2878,12 @@ function createOfflineMapGuard({ containerId = "offline-map-layer", onMapClick =
     },
     zoomOut() {
       return runtime?.zoomOut() ?? false;
+    },
+    resize() {
+      return runtime?.resize() ?? false;
+    },
+    setBearing(bearing) {
+      return runtime?.setBearing(bearing) ?? false;
     },
     renderRecords(records) {
       runtime?.renderRecords(records);
@@ -2766,6 +2943,9 @@ function clearSession() {
   serverMapDiagnostics = null;
   offlineMap.destroy();
   planOfflineMap.destroy();
+  if (locationState.watchId != null && navigator.geolocation) navigator.geolocation.clearWatch(locationState.watchId);
+  locationState.watchId = null;
+  locationState.mode = GPS_STATUS.OFF;
   if (refreshTimer) {
     clearInterval(refreshTimer);
     refreshTimer = null;
@@ -3096,6 +3276,17 @@ function toggleAuto() {
 function setHtml(id, html) {
   const target = document.getElementById(id);
   if (target) target.innerHTML = html;
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function registerServiceWorker() {
+  if (!("serviceWorker" in navigator) || !window.isSecureContext) return;
+  navigator.serviceWorker.register("/command/service-worker.js", { scope: "/command/" }).catch((error) => {
+    console.warn("TRILYNK PWA service worker no disponible", error);
+  });
 }
 
 function setText(id, text) {

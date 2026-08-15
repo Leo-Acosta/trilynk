@@ -1,4 +1,4 @@
-import * as maplibregl from "/vendor/maplibre/maplibre-gl.mjs?v=gate-2-recovery-3";
+import * as maplibregl from "/vendor/maplibre/maplibre-gl.mjs?v=gate-31-map-recovery-2";
 
 let protocolRegistered = false;
 let pmtilesLoader = null;
@@ -6,7 +6,7 @@ const VIEW_MIN_ZOOM = 5;
 const VIEW_MAX_ZOOM = 22;
 const PLAN_FIT_MAX_ZOOM = 18;
 
-export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMapClick = null } = {}) {
+export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMapClick = null, onUserPan = null } = {}) {
   const container = document.getElementById(containerId);
   let map = null;
   let activeName = null;
@@ -81,6 +81,7 @@ export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMap
         }
         map.on("moveend", syncViewState);
         map.on("zoomend", syncViewState);
+        if (typeof onUserPan === "function") map.on("dragstart", () => onUserPan());
         map.on("error", (event) => {
           lastError = event?.error?.message ?? "maplibre_error";
           onEvent("offline_map_load_failed", { map: activeMap.name, reason: lastError });
@@ -129,6 +130,18 @@ export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMap
   function zoomOut() {
     if (!map || !loaded) return false;
     map.zoomOut({ duration: 180 });
+    return true;
+  }
+
+  function resize() {
+    if (!map) return false;
+    map.resize();
+    return true;
+  }
+
+  function setBearing(bearing) {
+    if (!map || !Number.isFinite(Number(bearing))) return false;
+    map.easeTo({ bearing: Number(bearing), duration: 180 });
     return true;
   }
 
@@ -324,7 +337,7 @@ export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMap
     }
   }
 
-  function waitForMapLoad(candidate, mapName, timeoutMs = 10_000) {
+  function waitForMapLoad(candidate, mapName, timeoutMs = 15_000) {
     if (!candidate) return Promise.reject(new Error("maplibre_instance_missing"));
     if (candidate.loaded()) {
       loaded = true;
@@ -398,6 +411,8 @@ export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMap
     center,
     zoomIn,
     zoomOut,
+    resize,
+    setBearing,
     renderRecords,
     renderPlan,
     fitPlan,

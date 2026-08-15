@@ -2,10 +2,14 @@
 <html lang="es">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#071018">
+    <meta name="mobile-web-app-capable" content="yes">
+    <link rel="manifest" href="/command/manifest.webmanifest">
     <title>TRILYNK Command</title>
     <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
-    <link rel="stylesheet" href="/command/styles.css?v=gate-28-tak-gateway-1">
+    <link rel="stylesheet" href="/command/styles.css?v=gate-32-field-shell-3">
+    <link rel="stylesheet" href="/command/field-shell.css?v=gate-32-field-shell-3">
   </head>
   <body>
     <div class="shell">
@@ -44,6 +48,14 @@
 
       <main class="main">
         <header class="topbar">
+          <div class="field-shell-controls" aria-label="Composicion de interfaz">
+            <button class="icon-button field-only" id="shell-nav-toggle" type="button" title="Abrir menu">MENU</button>
+            <div class="shell-mode-control" role="group" aria-label="Modo de interfaz">
+              <button class="icon-button" type="button" data-shell-mode="CAMPO">CAMPO</button>
+              <button class="icon-button" type="button" data-shell-mode="COMANDO">COMANDO</button>
+            </div>
+            <button class="icon-button field-only" id="shell-context-toggle" type="button" title="Abrir informacion contextual">INFO</button>
+          </div>
           <div class="mission-title">
             <span class="brand-line">TRILYNK</span>
             <h2 id="view-title">OPERACION CONDOR 01</h2>
@@ -76,6 +88,7 @@
                   <button class="tool-button" id="browser-gps" type="button">Activar GPS real</button>
                   <button class="tool-button" id="gps-center" type="button">Centrar</button>
                   <button class="tool-button" id="gps-follow" type="button">Seguir</button>
+                  <button class="tool-button" id="gps-camera-mode" type="button">Libre</button>
                   <button class="tool-button" id="gps-register" type="button">Reg GPS</button>
                 </div>
               </div>
@@ -160,6 +173,17 @@
                   <small id="map-client-diagnostics">Navegador: -- / MapLibre: -- / Canvas: -- / Seguro: --</small>
                   <small id="map-server-diagnostics">Servidor: diagnostico disponible para admin</small>
                 </div>
+                <div class="map-coverage-warning is-hidden" id="map-coverage-warning" role="status">
+                  <strong>FUERA DE COBERTURA OFFLINE</strong>
+                  <span id="map-coverage-distance">Distancia al limite: --</span>
+                  <div>
+                    <button class="tool-button" id="map-keep-view" type="button">Mantener vista</button>
+                    <button class="tool-button" id="map-auto-package" type="button">Cambiar paquete</button>
+                  </div>
+                </div>
+                <label class="map-package-selector">Paquete cartografico
+                  <select id="map-package-select" aria-label="Paquete cartografico offline"></select>
+                </label>
                 <div class="gps-map-status map-prep-status">
                   <span>Preparacion</span>
                   <strong id="map-prepared-name">SIN ZONA</strong>
@@ -1483,6 +1507,8 @@
         <section class="toast" id="toast" aria-live="polite"></section>
       </main>
     </div>
+    <button class="field-sos" id="field-sos" type="button" aria-label="Abrir gestion SOS">SOS</button>
+    <div class="shell-backdrop" id="shell-backdrop"></div>
 
     <section class="login-screen" id="login-screen" aria-labelledby="login-title">
       <form class="login-panel" id="login-form">
@@ -1505,6 +1531,6 @@
       </form>
     </section>
 
-    <script src="/command/app.js?v=gate-31-deployment-drill-1" type="module"></script>
+    <script src="/command/app.js?v=gate-32-field-shell-3" type="module"></script>
   </body>
 </html>

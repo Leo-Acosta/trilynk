@@ -1188,6 +1188,179 @@ select {
   .sync-entry > span { grid-column: 1 / -1; }
 }
 
+/* GATE 2: real responsive shell. No page scaling; field layouts preserve map state. */
+.field-shell-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.shell-mode-control {
+  display: flex;
+  gap: 3px;
+}
+
+.shell-mode-control .is-active {
+  border-color: var(--cyan);
+  color: var(--cyan);
+  background: rgba(23, 184, 242, 0.14);
+}
+
+.field-only,
+.field-sos,
+.shell-backdrop {
+  display: none;
+}
+
+.map-coverage-warning {
+  display: grid;
+  gap: 7px;
+  margin-top: 9px;
+  padding: 10px;
+  border: 1px solid var(--amber);
+  background: rgba(255, 153, 0, 0.09);
+  color: var(--amber);
+}
+
+.map-coverage-warning.is-hidden { display: none; }
+.map-coverage-warning > div { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.map-package-selector { display: grid; gap: 5px; margin-top: 9px; color: var(--muted); }
+.map-package-selector select { min-height: 40px; }
+
+@media (max-width: 1180px) {
+  :root { color-scheme: dark; }
+  html, body { min-height: 100dvh; }
+  body[data-shell-mode="CAMPO"] { overflow: hidden; }
+  body[data-shell-mode="CAMPO"] .shell {
+    grid-template-columns: 1fr;
+    width: 100%;
+    height: 100dvh;
+    min-height: 100dvh;
+    padding: 0;
+    border-width: 2px;
+    overflow: hidden;
+  }
+  body[data-shell-mode="CAMPO"] .main { height: 100dvh; min-height: 0; overflow: hidden; }
+  body[data-shell-mode="CAMPO"] .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 100;
+    width: min(292px, 84vw);
+    transform: translateX(-102%);
+    transition: transform 150ms ease;
+    overflow-y: auto;
+  }
+  body[data-shell-mode="CAMPO"].nav-open .sidebar { transform: translateX(0); }
+  body[data-shell-mode="CAMPO"] .shell-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    background: rgba(0, 0, 0, 0.62);
+  }
+  body[data-shell-mode="CAMPO"].nav-open .shell-backdrop,
+  body[data-shell-mode="CAMPO"].context-open .shell-backdrop { display: block; }
+  body[data-shell-mode="CAMPO"] .field-only { display: inline-flex; }
+  body[data-shell-mode="CAMPO"] .topbar {
+    min-height: 50px;
+    padding: max(5px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 5px max(8px, env(safe-area-inset-left));
+    gap: 8px;
+  }
+  body[data-shell-mode="CAMPO"] .mission-title { justify-items: start; min-width: 0; }
+  body[data-shell-mode="CAMPO"] .mission-title .brand-line { display: none; }
+  body[data-shell-mode="CAMPO"] .mission-title h2 { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 38vw; }
+  body[data-shell-mode="CAMPO"] .mission-title p { font-size: 11px; white-space: nowrap; }
+  body[data-shell-mode="CAMPO"] .status-cluster { min-width: 0; flex-wrap: nowrap; overflow: hidden; }
+  body[data-shell-mode="CAMPO"] .status-cluster > :nth-child(n+4):not(.operator-chip) { display: none; }
+  body[data-shell-mode="CAMPO"] .status-pill,
+  body[data-shell-mode="CAMPO"] .operator-chip,
+  body[data-shell-mode="CAMPO"] .icon-button,
+  body[data-shell-mode="CAMPO"] .tool-button { min-height: 44px; }
+  body[data-shell-mode="CAMPO"] .operator-chip { display: none; }
+  body[data-shell-mode="CAMPO"] .view { height: calc(100dvh - 50px); min-height: 0; padding: 7px; overflow: auto; }
+  body[data-shell-mode="CAMPO"] #view-overview.is-visible,
+  body[data-shell-mode="CAMPO"] #view-plan.is-visible { display: flex; overflow: hidden; }
+  body[data-shell-mode="CAMPO"] #view-overview .map-layout,
+  body[data-shell-mode="CAMPO"] #view-plan .plan-layout { flex: 1; min-height: 0; grid-template-columns: 1fr; gap: 0; }
+  body[data-shell-mode="CAMPO"] #view-overview .tactical-map-panel,
+  body[data-shell-mode="CAMPO"] #view-plan .plan-map-panel { display: flex; flex-direction: column; min-height: 0; padding: 8px; overflow: hidden; }
+  body[data-shell-mode="CAMPO"] .section-head { gap: 8px; }
+  body[data-shell-mode="CAMPO"] .section-head h3 { font-size: 14px; }
+  body[data-shell-mode="CAMPO"] .section-head p { font-size: 11px; }
+  body[data-shell-mode="CAMPO"] .map-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
+  body[data-shell-mode="CAMPO"] .map-tools .tool-button { padding-inline: 12px; }
+  body[data-shell-mode="CAMPO"] #mission-map,
+  body[data-shell-mode="CAMPO"] #view-plan .plan-map { flex: 1; height: auto; min-height: 0; }
+  body[data-shell-mode="CAMPO"] .map-form { flex: 0 0 46px; grid-template-columns: minmax(120px, 1.3fr) minmax(100px, .8fr) 1fr 1fr auto; gap: 5px; }
+  body[data-shell-mode="CAMPO"] .map-form > * { min-height: 44px; }
+  body[data-shell-mode="CAMPO"] .map-legend { display: none; }
+  body[data-shell-mode="CAMPO"] #view-overview .map-side,
+  body[data-shell-mode="CAMPO"] #view-plan .plan-side {
+    position: fixed;
+    z-index: 110;
+    top: 54px;
+    right: 0;
+    bottom: 0;
+    width: min(380px, 88vw);
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 7px;
+    padding: 7px;
+    background: #071018;
+    transform: translateX(102%);
+    transition: transform 150ms ease;
+    overflow-y: auto;
+  }
+  body[data-shell-mode="CAMPO"].context-open #view-overview .map-side,
+  body[data-shell-mode="CAMPO"].context-open #view-plan .plan-side { transform: translateX(0); }
+  body[data-shell-mode="CAMPO"] .field-sos {
+    position: fixed;
+    z-index: 80;
+    right: max(10px, env(safe-area-inset-right));
+    bottom: max(10px, env(safe-area-inset-bottom));
+    display: block;
+    width: 58px;
+    height: 58px;
+    border: 2px solid #ff4a43;
+    border-radius: 50%;
+    background: #a81712;
+    color: #fff;
+    font-weight: 900;
+    box-shadow: 0 0 0 5px rgba(255, 50, 42, .14);
+  }
+}
+
+@media (max-width: 560px) and (orientation: portrait) {
+  body[data-shell-mode="CAMPO"] .topbar { align-items: flex-start; }
+  body[data-shell-mode="CAMPO"] .shell-mode-control { display: none; }
+  body[data-shell-mode="CAMPO"] .mission-title h2 { max-width: 48vw; font-size: 13px; }
+  body[data-shell-mode="CAMPO"] .status-cluster { display: none; }
+  body[data-shell-mode="CAMPO"] #view-overview .map-head,
+  body[data-shell-mode="CAMPO"] #view-plan .section-head { align-items: flex-start; }
+  body[data-shell-mode="CAMPO"] .map-tools { max-width: 58%; }
+  body[data-shell-mode="CAMPO"] .map-tools .tool-button:nth-of-type(n+5) { display: none; }
+  body[data-shell-mode="CAMPO"] #mission-map,
+  body[data-shell-mode="CAMPO"] #view-plan .plan-map { min-height: 58dvh; }
+  body[data-shell-mode="CAMPO"] .map-form { display: none; }
+  body[data-shell-mode="CAMPO"] #view-overview .map-side,
+  body[data-shell-mode="CAMPO"] #view-plan .plan-side {
+    top: auto;
+    left: 0;
+    width: 100%;
+    max-height: 72dvh;
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+    transform: translateY(102%);
+  }
+  body[data-shell-mode="CAMPO"].context-open #view-overview .map-side,
+  body[data-shell-mode="CAMPO"].context-open #view-plan .plan-side { transform: translateY(0); }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  body[data-shell-mode="CAMPO"] .field-sos { width: 50px; height: 50px; }
+  body[data-shell-mode="CAMPO"] .map-head p { display: none; }
+  body[data-shell-mode="CAMPO"] .map-tools .tool-button { min-width: 44px; font-size: 12px; }
+  body[data-shell-mode="CAMPO"] .map-mode { min-height: 44px; display: inline-flex; align-items: center; }
+}
+
 .field-validation-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(260px, 0.32fr);

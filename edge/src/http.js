@@ -1,6 +1,7 @@
 import http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { createDeliveryReceipt, createOutboxEntry, createStoredEvent } from "./domain.js";
 import { canSendOverLora, decodeLoraMessage, encodeLoraMessage } from "./lora-codec.js";
 import { activateSession, createMediaSession, endSession, VIDEO_TRANSPORT_POLICY } from "./media-policy.js";
@@ -28,6 +29,7 @@ import {
   verifyRecoverySnapshot
 } from "./release-readiness.js";
 import { DeploymentDrillStore } from "./deployment-drill-store.js";
+import { activateMapPackage, readMapSelection, validateServerMapCatalog } from "./map-catalog-store.js";
 
 const DEFAULT_OPERATION_EXPORT_RETENTION = {
   maxPackages: 12,
@@ -511,6 +513,30 @@ async function route({
     const permission = requirePermission(authService, auth.session, "operators:admin");
     if (!permission.ok) return sendJson(res, permission.statusCode, permission);
     sendJson(res, 200, await buildMapsDiagnostics(mapsDir));
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/maps/activate") {
+    const permission = requirePermission(authService, auth.session, "mission:configure");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    if (securityControl.status().missionMode === "LOCKED_DOWN") {
+      return sendJson(res, 423, { error: "mission_locked_down" });
+    }
+    try {
+      const request = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
+      const result = await activateMapPackage({ mapsDir, packageId: request.packageId });
+      const audit = securityAudit.record({
+        event: "offline_map_package_activated",
+        actor: auth.session.username,
+        packageId: result.entry.id,
+        file: result.entry.file,
+        sha256: result.selection.sha256
+      });
+      sendJson(res, 200, { ok: true, package: result.entry, selectedAt: result.selection.selectedAt, auditHash: audit.hash });
+    } catch (error) {
+      securityAudit.record({ event: "offline_map_package_rejected", actor: auth.session.username, packageId: null, reason: error.message });
+      sendJson(res, 422, { ok: false, error: error.message });
+    }
     return;
   }
 
@@ -1397,6 +1423,8 @@ async function buildMapsStatus(mapsDir) {
   const supportedExtensions = new Set([".pmtiles", ".mbtiles", ".geojson", ".json"]);
   let entries = [];
   let manifest = null;
+  let catalog = null;
+  let catalogStatus = "NO_CATALOG";
   let manifestStatus = "NO_MANIFEST";
   let preparedMaps = [];
   try {
@@ -1421,6 +1449,12 @@ async function buildMapsStatus(mapsDir) {
     manifestStatus = "LOADED";
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
+  }
+  try {
+    catalog = JSON.parse(await fs.readFile(path.join(resolved, "catalog.json"), "utf8"));
+    catalogStatus = validateServerMapCatalog(catalog) ? "VALID" : "INVALID";
+  } catch (error) {
+    if (error.code !== "ENOENT") catalogStatus = `INVALID:${error.message}`;
   }
   preparedMaps = [
     ...(manifest?.preparedMaps ?? []),
@@ -1453,8 +1487,11 @@ async function buildMapsStatus(mapsDir) {
     ? files.find((file) => file.name === manifest.operationalGeoJson) ?? null
     : files.find((file) => file.type === "GEOJSON") ?? null;
   const tileFiles = files.filter((file) => file.type === "PMTILES" || file.type === "MBTILES");
-  const activeMap = manifest?.activeMap
-    ? tileFiles.find((file) => file.name === manifest.activeMap) ?? null
+  const selection = catalogStatus === "VALID" ? await readMapSelection(resolved, catalog) : { activeId: null, source: "none" };
+  const selectedCatalogEntry = catalog?.packages?.find((entry) => entry.id === selection.activeId && entry.status === "verified") ?? null;
+  const selectedFileName = selectedCatalogEntry?.file ?? manifest?.activeMap ?? null;
+  const activeMap = selectedFileName
+    ? tileFiles.find((file) => file.name === selectedFileName) ?? null
     : tileFiles[0] ?? null;
   const activePreparedMap = activeMap
     ? preparedMaps.find((entry) => entry.fileName === activeMap.name) ?? null
@@ -1477,6 +1514,10 @@ async function buildMapsStatus(mapsDir) {
     preparedMaps,
     activePreparedMap,
     manifestStatus,
+    catalogStatus,
+    catalog: catalogStatus === "VALID" ? catalog : null,
+    selectedMapId: selectedCatalogEntry?.id ?? null,
+    selectionStatus: selection.source,
     manifest: manifest ? {
       name: manifest.name ?? null,
       activeMap: manifest.activeMap ?? null,
@@ -1506,6 +1547,8 @@ async function buildMapsDiagnostics(mapsDir) {
       const { bytesRead } = await handle.read(header, 0, header.length, 0);
       const signature = bytesRead >= 7 ? header.subarray(0, 7).toString("ascii") : "";
       const version = bytesRead >= 8 ? header[7] : null;
+      const sha256 = await sha256File(filePath);
+      const catalogEntry = status.catalog?.packages?.find((entry) => entry.file === activeMap.name) ?? null;
       archive = {
         name: activeMap.name,
         sizeBytes: activeMap.sizeBytes,
@@ -1514,7 +1557,10 @@ async function buildMapsDiagnostics(mapsDir) {
         headerValid: signature === "PMTiles" && version === 3,
         manifestMatch: status.manifest?.activeMap === activeMap.name,
         rangeEndpoint: activeMap.url,
-        rangeSupported: true
+        rangeSupported: true,
+        sha256,
+        catalogHashMatch: Boolean(catalogEntry?.sha256 && catalogEntry.sha256.toLowerCase() === sha256.toLowerCase()),
+        catalogSizeMatch: Boolean(catalogEntry?.sizeBytes === activeMap.sizeBytes)
       };
     } finally {
       await handle.close();
@@ -1541,6 +1587,10 @@ async function buildMapsDiagnostics(mapsDir) {
       ...(!assetsReady ? ["RECURSOS LOCALES MAPLIBRE/PMTILES INCOMPLETOS"] : [])
     ]
   };
+}
+
+async function sha256File(filePath) {
+  return createHash("sha256").update(await fs.readFile(filePath)).digest("hex");
 }
 
 async function fileExists(filePath) {

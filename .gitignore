@@ -20,6 +20,10 @@ coverage/
 *.pem
 *.key
 keystore.properties
-edge/data/
+edge/data/*
+!edge/data/maps/
+edge/data/maps/*
+!edge/data/maps/catalog.json
+edge/data/maps/maps-selection.json
 distribution/artifacts/
 distribution/*.sig

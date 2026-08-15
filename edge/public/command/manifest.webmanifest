@@ -1,0 +1,16 @@
+{
+  "id": "/command",
+  "name": "TRILYNK Command",
+  "short_name": "TRILYNK",
+  "description": "Consola privada de mision y cartografia offline TRILYNK",
+  "start_url": "/command",
+  "scope": "/command",
+  "display": "standalone",
+  "background_color": "#071018",
+  "theme_color": "#071018",
+  "orientation": "any",
+  "icons": [
+    { "src": "/command/icons/trilynk-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/command/icons/trilynk-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -264,6 +265,66 @@ test("operator can inspect offline map status", async (t) => {
   assert.equal(body.mode, "OFFLINE_OPERATIONAL");
   assert.equal(body.activeMap.name, "sector-norte.pmtiles");
   assert.equal(body.manifestStatus, "LOADED");
+  await close();
+  await fs.rm(mapsDir, { recursive: true, force: true });
+});
+
+test("admin activates a verified catalog package with CSRF and persistent selection", async (t) => {
+  const mapsDir = await fs.mkdtemp(path.join(os.tmpdir(), "trilynk-map-activate-"));
+  const archive = Buffer.concat([Buffer.from("PMTiles", "ascii"), Buffer.from([3]), Buffer.alloc(24)]);
+  const sha256 = createHash("sha256").update(archive).digest("hex");
+  await fs.writeFile(path.join(mapsDir, "fallback.pmtiles"), archive);
+  await fs.writeFile(path.join(mapsDir, "catalog.json"), JSON.stringify({
+    version: 1,
+    activeId: "fallback",
+    packages: [{
+      id: "fallback",
+      name: "Fallback verificado",
+      file: "fallback.pmtiles",
+      format: "pmtiles",
+      bounds: [-59, -35, -58, -34],
+      center: [-58.5, -34.5],
+      minZoom: 0,
+      maxZoom: 16,
+      sizeBytes: archive.length,
+      sha256,
+      layers: ["base", "roads"],
+      source: "test",
+      license: "test",
+      generatedAt: new Date(0).toISOString(),
+      version: "1",
+      status: "verified",
+      fallback: true
+    }]
+  }));
+  const securityAudit = new SecurityAuditLog();
+  const { baseUrl, close } = await startAuthServer(t, {}, { mapsDir, securityAudit });
+  const admin = await loginAs(baseUrl, "admin", "admin-pass");
+
+  const rejectedWithoutCsrf = await fetch(`${baseUrl}/v1/maps/activate`, {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie: admin.cookie },
+    body: JSON.stringify({ packageId: "fallback" })
+  });
+  const activated = await fetch(`${baseUrl}/v1/maps/activate`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-csrf-token": admin.csrfToken,
+      cookie: admin.cookie
+    },
+    body: JSON.stringify({ packageId: "fallback" })
+  });
+  const status = await fetch(`${baseUrl}/v1/maps/status`, { headers: { cookie: admin.cookie } });
+  const activatedBody = await activated.json();
+  const statusBody = await status.json();
+
+  assert.equal(rejectedWithoutCsrf.status, 403);
+  assert.equal(activated.status, 200);
+  assert.equal(activatedBody.package.id, "fallback");
+  assert.equal(statusBody.selectedMapId, "fallback");
+  assert.equal(statusBody.selectionStatus, "persisted");
+  assert.equal(securityAudit.query({ event: "offline_map_package_activated", limit: 10 }).length, 1);
   await close();
   await fs.rm(mapsDir, { recursive: true, force: true });
 });
