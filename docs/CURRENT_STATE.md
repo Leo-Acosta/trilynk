@@ -104,3 +104,19 @@ Antes de continuar desde una sesion nueva, comprobar este archivo, `git status`,
 - Endpoints y acciones protegidos por rol, CSRF, firewall local y auditoria.
 - Validacion: 129/129 pruebas aprobadas y security scan aprobado.
 - Pendiente externo: completar GATE 29 en hardware real y central autorizado.
+
+## GATE 31 - ensayo integral de despliegue
+
+- Rama: `codex/gate-31-deployment-drill`.
+- Build: `gate-31-deployment-drill-1`.
+- Consola persistente de once puertas automaticas, fisicas y externas.
+- GPS de tablet/celular solo aprueba con modo `GPS_REAL` y precision valida.
+- Brujula de tablet solo aprueba con modo `SENSOR_REAL` y rumbo numerico.
+- Recuperacion de cola solo se evalua despues del corte WAN y las operaciones
+  offline documentadas.
+- Recibo TAK exige central `CENTRAL_READY`, receipt e idempotency key reales.
+- Acciones protegidas por rol, CSRF, firewall local y auditoria encadenada.
+- Estado: software del ensayo preparado; ejecucion con hardware y central
+  autorizado pendiente. No se declara GATE 31 completado.
+- Core continua limitado a loopback. La puerta HTTPS para tablet/celular exige
+  autorizacion de IPs, certificado confiable y politica de acceso explicita.

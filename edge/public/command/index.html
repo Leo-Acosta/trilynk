@@ -32,6 +32,7 @@
           <button class="nav-button" type="button" data-view="modules"><span class="nav-icon">MOD</span><span>MODULOS</span></button>
           <button class="nav-button" type="button" data-view="logs"><span class="nav-icon">EVT</span><span>EVENTOS</span></button>
           <button class="nav-button" type="button" data-view="field"><span class="nav-icon">FLD</span><span>CAMPO</span></button>
+          <button class="nav-button" type="button" data-view="drill"><span class="nav-icon">DRL</span><span>ENSAYO</span></button>
           <button class="nav-button" type="button" data-view="release"><span class="nav-icon">RLS</span><span>LIBERACION</span></button>
           <button class="nav-button nav-sos" type="button" data-view="sos"><span class="nav-icon">SOS</span><span>SOS</span></button>
         </nav>
@@ -1287,6 +1288,49 @@
           </div>
         </section>
 
+        <section class="view" id="view-drill">
+          <div class="field-validation-layout">
+            <section class="panel field-validation-main">
+              <div class="section-head">
+                <div>
+                  <h3>ENSAYO INTEGRAL DE DESPLIEGUE</h3>
+                  <p>Hardware, corte WAN, cola durable y recibo TAK con evidencia real.</p>
+                </div>
+                <span class="map-mode" id="drill-status">NO INICIADO</span>
+              </div>
+              <div class="field-toolbar">
+                <label>Salida / equipo
+                  <input id="drill-label" maxlength="100" placeholder="Salida 01 / Tablet Alfa">
+                </label>
+                <button class="button primary" id="drill-start" type="button">Iniciar ensayo</button>
+                <button class="button" id="drill-automatic" type="button">Capturar automaticos</button>
+                <button class="button success" id="drill-complete" type="button">Cerrar ensayo</button>
+              </div>
+              <div class="field-check-list" id="drill-step-list"></div>
+            </section>
+            <aside class="field-validation-side">
+              <section class="panel compact-panel">
+                <h3>PROGRESO REAL</h3>
+                <div class="field-summary-grid">
+                  <span><small>Aprobados</small><strong id="drill-pass">0</strong></span>
+                  <span><small>Pendientes</small><strong id="drill-pending">11</strong></span>
+                  <span><small>Fallidos</small><strong id="drill-fail">0</strong></span>
+                  <span><small>Bloqueados</small><strong id="drill-blocked">0</strong></span>
+                </div>
+                <div class="sync-notice" id="drill-note">No se aprueba hardware sin lectura física.</div>
+              </section>
+              <section class="panel compact-panel">
+                <h3>EVIDENCIA DEL DISPOSITIVO</h3>
+                <div class="field-evidence" id="drill-live-evidence"></div>
+              </section>
+              <section class="panel compact-panel warning-panel">
+                <h3>CORTE SEGURO</h3>
+                <p>Corte únicamente la salida WAN manteniendo la LAN y Core. No desactive la interfaz que conecta el dispositivo a TRILYNK. El sistema nunca modifica la red por sí mismo.</p>
+              </section>
+            </aside>
+          </div>
+        </section>
+
         <section class="view" id="view-logs">
           <div class="panel sync-console-panel">
             <div class="section-head">
@@ -1461,6 +1505,6 @@
       </form>
     </section>
 
-    <script src="/command/app.js?v=gate-30-release-readiness-1" type="module"></script>
+    <script src="/command/app.js?v=gate-31-deployment-drill-1" type="module"></script>
   </body>
 </html>

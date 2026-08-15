@@ -1202,6 +1202,11 @@ select {
   min-width: 0;
 }
 
+.field-validation-main {
+  min-width: 0;
+  overflow: auto;
+}
+
 .field-toolbar {
   display: grid;
   grid-template-columns: minmax(220px, 1fr) repeat(3, auto);
@@ -1282,6 +1287,34 @@ select {
 
   .field-check-row {
     grid-template-columns: minmax(220px, 1fr) 110px minmax(180px, 1fr) auto;
+  }
+}
+
+@media (max-width: 760px) {
+  .field-toolbar {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .field-toolbar label {
+    grid-column: 1 / -1;
+  }
+
+  .field-validation-side {
+    grid-template-columns: 1fr;
+  }
+
+  .field-check-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .field-check-title,
+  .field-check-row > input,
+  .field-check-meta {
+    grid-column: 1 / -1;
+  }
+
+  .field-check-row > select {
+    min-width: 0;
   }
 }
 

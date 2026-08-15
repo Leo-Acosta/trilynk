@@ -15,7 +15,7 @@ import {
   upsertCoverageZone
 } from "./plan-editing.js";
 
-const CLIENT_BUILD = "gate-30-release-readiness-1";
+const CLIENT_BUILD = "gate-31-deployment-drill-1";
 
 const endpoints = {
   session: "/v1/auth/session",
@@ -59,6 +59,7 @@ const endpoints = {
   outbox: "/v1/outbox",
   sync: "/v1/sync/status",
   fieldValidation: "/v1/field-validation",
+  deploymentDrill: "/v1/deployment-drill",
   releaseStatus: "/v1/release/status"
 };
 
@@ -150,6 +151,10 @@ document.getElementById("field-start").addEventListener("click", startFieldValid
 document.getElementById("field-automatic").addEventListener("click", runAutomaticFieldValidation);
 document.getElementById("field-complete").addEventListener("click", completeFieldValidation);
 document.getElementById("field-check-list").addEventListener("click", saveFieldCheck);
+document.getElementById("drill-start").addEventListener("click", startDeploymentDrill);
+document.getElementById("drill-automatic").addEventListener("click", runDeploymentDrillAutomatic);
+document.getElementById("drill-complete").addEventListener("click", completeDeploymentDrill);
+document.getElementById("drill-step-list").addEventListener("click", saveDeploymentDrillStep);
 document.getElementById("release-channel").addEventListener("change", refreshReleaseStatus);
 document.getElementById("release-preflight").addEventListener("click", runReleasePreflight);
 document.getElementById("release-candidate").addEventListener("click", createReleaseCandidate);
@@ -382,6 +387,7 @@ async function renderAll() {
   renderOperationHistory();
   renderAuditConsole();
   renderFieldValidation();
+  renderDeploymentDrill();
   renderReleaseReadiness();
 }
 
@@ -463,6 +469,103 @@ async function saveFieldCheck(event) {
 async function completeFieldValidation() {
   const response = await postJson("/v1/field-validation/complete", {});
   toast(response.ok ? "Validacion de campo cerrada" : `Campana incompleta: ${response.summary?.pass ?? 0}/${response.summary?.total ?? 10}`);
+  await refresh();
+}
+
+function renderDeploymentDrill() {
+  const drill = state.deploymentDrill?.drill;
+  const summary = drill?.summary ?? { pass: 0, pending: 11, fail: 0, blocked: 0, total: 11, ready: false };
+  setText("drill-status", humanizePolicyStep(drill?.status ?? "NOT_STARTED"));
+  setText("drill-pass", String(summary.pass ?? 0));
+  setText("drill-pending", String(summary.pending ?? 0));
+  setText("drill-fail", String(summary.fail ?? 0));
+  setText("drill-blocked", String(summary.blocked ?? 0));
+  setText("drill-note", summary.ready
+    ? "Las once puertas tienen evidencia. El ensayo puede cerrarse."
+    : `${summary.pass ?? 0}/${summary.total ?? 11} puertas aprobadas. La validacion fisica no se infiere desde datos demo.`);
+
+  const steps = drill?.steps ?? [];
+  setHtml("drill-step-list", steps.length ? steps.map((step) => {
+    const automatic = step.kind === "AUTOMATED";
+    const source = step.kind === "EXTERNAL" ? "EXTERNAL" : "PHYSICAL";
+    return `
+      <article class="field-check-row drill-step-row" data-drill-step="${escapeHtml(step.id)}" data-drill-source="${source}">
+        <div class="field-check-title">
+          <span class="badge ${step.status === "PASS" ? "ok" : step.status === "FAIL" ? "bad" : "warn"}">${escapeHtml(step.status)}</span>
+          <strong>${escapeHtml(step.label)}</strong>
+          <small>${escapeHtml(step.kind)}</small>
+        </div>
+        <select data-drill-status aria-label="Estado ${escapeHtml(step.label)}"${automatic ? " disabled" : ""}>
+          ${["PENDING", "PASS", "FAIL", "BLOCKED"].map((status) => `<option value="${status}"${status === step.status ? " selected" : ""}>${status}</option>`).join("")}
+        </select>
+        <input data-drill-note maxlength="700" value="${escapeHtml(step.note ?? "")}" placeholder="Equipo, prueba, resultado y observacion"${automatic ? " disabled" : ""}>
+        <button class="button" type="button" data-drill-save${automatic ? " disabled" : ""}>${automatic ? "Automatico" : "Guardar"}</button>
+        <small class="field-check-meta">${escapeHtml(step.updatedAt ?? "Sin ejecutar")} / ${escapeHtml(step.updatedBy ?? "--")}</small>
+      </article>`;
+  }).join("") : '<div class="item">Inicie un ensayo integral para crear la lista de puertas.</div>');
+
+  const evidence = currentDeviceEvidence();
+  setHtml("drill-live-evidence", `
+    <span><small>Viewport</small><strong>${escapeHtml(evidence.viewport)}</strong></span>
+    <span><small>Plataforma</small><strong>${escapeHtml(evidence.platform)}</strong></span>
+    <span><small>GPS</small><strong>${escapeHtml(evidence.gpsMode)} / ${evidence.latitude ?? "--"}, ${evidence.longitude ?? "--"}</strong></span>
+    <span><small>Precision</small><strong>${evidence.accuracy ? `${Math.round(evidence.accuracy)} m` : "--"}</strong></span>
+    <span><small>Brujula</small><strong>${escapeHtml(evidence.compassMode)} / ${formatHeading(evidence.heading ?? 0)}</strong></span>
+    <span><small>Red / central</small><strong>${evidence.online ? "ONLINE" : "OFFLINE"} / ${escapeHtml(evidence.centralMode)}</strong></span>`);
+}
+
+function currentDeviceEvidence() {
+  const gps = locationState.current;
+  return {
+    viewport: `${window.innerWidth}x${window.innerHeight}`,
+    platform: navigator.userAgentData?.platform ?? navigator.platform ?? "unknown",
+    userAgent: navigator.userAgent,
+    gpsMode: locationState.mode,
+    latitude: Number.isFinite(gps?.lat) ? Number(gps.lat.toFixed(7)) : null,
+    longitude: Number.isFinite(gps?.lon) ? Number(gps.lon.toFixed(7)) : null,
+    accuracy: Number.isFinite(gps?.accuracy) ? Number(gps.accuracy) : null,
+    compassMode: compassState.mode,
+    heading: Number.isFinite(compassState.heading) ? Number(compassState.heading) : null,
+    compassAccuracy: Number.isFinite(compassState.accuracy) ? Number(compassState.accuracy) : null,
+    online: navigator.onLine,
+    centralMode: state.sync?.mode ?? state.deploymentDrill?.sync?.mode ?? "LOCAL_ONLY",
+    capturedAt: new Date().toISOString()
+  };
+}
+
+async function startDeploymentDrill() {
+  const response = await postJson("/v1/deployment-drill/start", {
+    label: document.getElementById("drill-label").value
+  });
+  toast(response.ok ? "Ensayo integral iniciado" : `No se pudo iniciar: ${response.error}`);
+  await refresh();
+}
+
+async function runDeploymentDrillAutomatic() {
+  const response = await postJson("/v1/deployment-drill/automatic", {});
+  toast(response.ok ? "Puertas automaticas evaluadas" : `Evaluacion rechazada: ${response.error}`);
+  await refresh();
+}
+
+async function saveDeploymentDrillStep(event) {
+  const button = event.target.closest("[data-drill-save]");
+  if (!button || button.disabled) return;
+  const row = button.closest("[data-drill-step]");
+  const response = await postJson(`/v1/deployment-drill/steps/${encodeURIComponent(row.dataset.drillStep)}`, {
+    status: row.querySelector("[data-drill-status]").value,
+    note: row.querySelector("[data-drill-note]").value,
+    source: row.dataset.drillSource,
+    evidence: currentDeviceEvidence()
+  }, { method: "PATCH" });
+  toast(response.ok ? "Evidencia del ensayo registrada" : `Evidencia rechazada: ${response.error}`);
+  await refresh();
+}
+
+async function completeDeploymentDrill() {
+  const response = await postJson("/v1/deployment-drill/complete", {});
+  toast(response.ok
+    ? "Ensayo integral cerrado"
+    : `Ensayo incompleto: ${response.summary?.pass ?? 0}/${response.summary?.total ?? 11}`);
   await refresh();
 }
 
@@ -2956,6 +3059,7 @@ function showView(name) {
     air: ["CONTROL DE DRONES", "Telemetria y comandos de simulacion."],
     logs: ["EVENTOS", "Registro local y cola de salida."],
     field: ["VALIDACION DE CAMPO", "Hardware, dispositivos, perdida de red, cola y central autorizado."],
+    drill: ["ENSAYO DE DESPLIEGUE", "Tablet, celular, corte WAN, cola y central TAK autorizado."],
     release: ["LIBERACION CONTROLADA", "Preflight, recuperacion y bloqueo de despliegue por evidencia."],
     settings: ["CONFIGURACION DE MISION", "Datos, equipos, mapa, redes y seguridad."],
     plan: ["PLANIFICACION DE CAMPO", "Ruta, cobertura, validacion y publicacion CoT."],

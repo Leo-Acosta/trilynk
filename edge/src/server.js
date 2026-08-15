@@ -14,6 +14,7 @@ import { createTakGatewayTransport } from "./tak-gateway-transport.js";
 import { OfflineSyncService } from "./offline-sync.js";
 import { FieldValidationStore } from "./field-validation-store.js";
 import { ReleaseReadinessStore } from "./release-readiness.js";
+import { DeploymentDrillStore } from "./deployment-drill-store.js";
 
 const store = new JsonlStore(config.dataDir);
 await store.init();
@@ -62,6 +63,10 @@ const releaseReadinessStore = new ReleaseReadinessStore({
   filePath: `${config.dataDir}/release/readiness.json`
 });
 await releaseReadinessStore.init();
+const deploymentDrillStore = new DeploymentDrillStore({
+  filePath: `${config.dataDir}/validation/deployment-drill.json`
+});
+await deploymentDrillStore.init();
 syncService.startScheduler({
   intervalMs: config.takGateway.syncIntervalMs,
   onRun: (result) => securityAudit.record({
@@ -90,6 +95,7 @@ const server = createApp({
   releaseReadinessStore,
   recoveryDir: `${config.dataDir}/recovery`,
   releaseSignatureConfigured: config.releaseSignatureConfigured,
+  deploymentDrillStore,
   authRequired: true
 });
 

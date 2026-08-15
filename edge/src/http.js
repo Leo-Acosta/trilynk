@@ -27,6 +27,7 @@ import {
   evaluateReleaseReadiness,
   verifyRecoverySnapshot
 } from "./release-readiness.js";
+import { DeploymentDrillStore } from "./deployment-drill-store.js";
 
 const DEFAULT_OPERATION_EXPORT_RETENTION = {
   maxPackages: 12,
@@ -58,7 +59,8 @@ export function createApp({
   fieldValidationStore = new FieldValidationStore(),
   releaseReadinessStore = new ReleaseReadinessStore(),
   recoveryDir = `${process.cwd()}/data/recovery`,
-  releaseSignatureConfigured = false
+  releaseSignatureConfigured = false,
+  deploymentDrillStore = new DeploymentDrillStore()
 }) {
   const offlineSync = syncService ?? new OfflineSyncService({ store, transport: syncTransport });
   return http.createServer(async (req, res) => {
@@ -88,7 +90,8 @@ export function createApp({
         fieldValidationStore,
         releaseReadinessStore,
         recoveryDir,
-        releaseSignatureConfigured
+        releaseSignatureConfigured,
+        deploymentDrillStore
       });
     } catch (error) {
       sendJson(res, 500, { error: "internal_error", detail: error.message });
@@ -121,7 +124,8 @@ async function route({
   fieldValidationStore,
   releaseReadinessStore,
   recoveryDir,
-  releaseSignatureConfigured
+  releaseSignatureConfigured,
+  deploymentDrillStore
 }) {
   const retentionPolicy = normalizeRetentionPolicy(operationExportRetention);
   const url = new URL(req.url ?? "/", "http://localhost");
@@ -337,6 +341,71 @@ async function route({
     const permission = requirePermission(authService, auth.session, "security:view");
     if (!permission.ok) return sendJson(res, permission.statusCode, permission);
     sendJson(res, 200, { campaign: fieldValidationStore.get() });
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/v1/deployment-drill") {
+    const permission = requirePermission(authService, auth.session, "security:view");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    sendJson(res, 200, { drill: deploymentDrillStore.get(), sync: await offlineSync.status() });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/deployment-drill/start") {
+    const permission = requirePermission(authService, auth.session, "mission:configure");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const body = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
+    const drill = await deploymentDrillStore.start({ actor: auth.session.username, label: body.label });
+    securityAudit.record({ event: "deployment_drill_started", actor: auth.session.username, drillId: drill.id, label: drill.label });
+    sendJson(res, 201, { ok: true, drill });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/deployment-drill/automatic") {
+    const permission = requirePermission(authService, auth.session, "mission:configure");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    if (deploymentDrillStore.get().status === "NOT_STARTED") await deploymentDrillStore.start({ actor: auth.session.username, label: "ensayo-local" });
+    const maps = await buildMapsStatus(mapsDir);
+    const sync = await offlineSync.status();
+    const audit = securityAudit.verifyChain();
+    const counts = sync.summary?.counts ?? {};
+    const problems = (counts.CONFLICT ?? 0) + (counts.FAILED ?? 0) + (counts.BLOCKED ?? 0);
+    const baseline = { map: maps.activeMap?.name ?? "none", mapReady: maps.offlineReady, auditOk: audit.ok, outboxTotal: sync.summary?.total ?? 0, outboxProblems: problems, centralMode: sync.mode };
+    await deploymentDrillStore.record("core-baseline", { status: maps.offlineReady && audit.ok && problems === 0 ? "PASS" : "FAIL", source: "AUTOMATED", note: "Baseline local ejecutada", evidence: baseline }, auth.session.username);
+    const drill = deploymentDrillStore.get();
+    if (drill.steps.find((entry) => entry.id === "network-cut")?.status === "PASS" && drill.steps.find((entry) => entry.id === "offline-operations")?.status === "PASS") {
+      await deploymentDrillStore.record("queue-recovery", { status: problems === 0 ? "PASS" : "FAIL", source: "AUTOMATED", note: "Cola comparada tras restaurar conectividad", evidence: { before: drill.baseline?.outboxTotal ?? 0, after: sync.summary?.total ?? 0, problems, mode: sync.mode } }, auth.session.username);
+    }
+    const receiptEntry = (await store.listOutbox()).find((entry) => entry.status === "DELIVERED" && entry.receipt?.receiptId);
+    if (sync.mode === "CENTRAL_READY" && receiptEntry) {
+      await deploymentDrillStore.record("tak-receipt", { status: "PASS", source: "EXTERNAL", note: "Recibo autenticado obtenido del central autorizado", evidence: { receiptId: receiptEntry.receipt.receiptId, idempotencyKey: receiptEntry.id, centralMode: sync.mode } }, auth.session.username);
+    }
+    const after = deploymentDrillStore.get();
+    const prerequisites = after.steps.filter((entry) => !["final-integrity"].includes(entry.id)).every((entry) => entry.status === "PASS");
+    if (prerequisites) await deploymentDrillStore.record("final-integrity", { status: audit.ok && problems === 0 ? "PASS" : "FAIL", source: "AUTOMATED", note: "Integridad final y cola verificadas", evidence: { auditOk: audit.ok, auditEntries: audit.entries ?? 0, outboxProblems: problems } }, auth.session.username);
+    const result = deploymentDrillStore.get();
+    securityAudit.record({ event: "deployment_drill_automatic_completed", actor: auth.session.username, drillId: result.id, summary: result.summary });
+    sendJson(res, 200, { ok: true, drill: result, sync });
+    return;
+  }
+
+  const drillStepMatch = url.pathname.match(/^\/v1\/deployment-drill\/steps\/([^/]+)$/);
+  if (req.method === "PATCH" && drillStepMatch) {
+    const permission = requirePermission(authService, auth.session, "mission:configure");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const body = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
+    const result = await deploymentDrillStore.record(decodeURIComponent(drillStepMatch[1]), body, auth.session.username);
+    securityAudit.record({ event: result.ok ? "deployment_drill_step_recorded" : "deployment_drill_step_rejected", actor: auth.session.username, stepId: drillStepMatch[1], status: body.status, reason: result.error });
+    sendJson(res, result.ok ? 200 : 422, result);
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/deployment-drill/complete") {
+    const permission = requirePermission(authService, auth.session, "mission:configure");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const result = await deploymentDrillStore.complete(auth.session.username);
+    securityAudit.record({ event: result.ok ? "deployment_drill_completed" : "deployment_drill_completion_rejected", actor: auth.session.username, reason: result.error, summary: result.summary });
+    sendJson(res, result.ok ? 200 : 422, result);
     return;
   }
 
