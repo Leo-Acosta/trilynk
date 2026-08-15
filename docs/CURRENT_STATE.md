@@ -120,3 +120,7 @@ Antes de continuar desde una sesion nueva, comprobar este archivo, `git status`,
   autorizado pendiente. No se declara GATE 31 completado.
 - Core continua limitado a loopback. La puerta HTTPS para tablet/celular exige
   autorizacion de IPs, certificado confiable y politica de acceso explicita.
+- Puerta HTTPS portable implementada con TLS 1.3, allowlist de IPs privadas y
+  rutas de mutacion acotadas; permanece apagada sin certificado y dispositivos.
+- Ejecucion iniciada: baseline PMTiles/auditoria/cola aprobado, 1/11 puertas.
+- Validacion de software: 137/137 pruebas y security scan aprobado.

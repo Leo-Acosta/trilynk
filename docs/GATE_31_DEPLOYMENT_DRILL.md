@@ -1,6 +1,6 @@
 # GATE 31 - Ensayo integral de despliegue
 
-Estado: software preparado; ejecucion fisica pendiente.
+Estado: ensayo iniciado; baseline automatico aprobado; ejecucion fisica pendiente.
 
 ## Objetivo
 
@@ -58,6 +58,27 @@ Antes de habilitar esa puerta se requieren:
 - CA confiable en ambos dispositivos o certificados cliente si se adopta mTLS;
 - puerto aprobado por el responsable de red.
 
+### Puerta HTTPS portable
+
+El gateway de campo se inicia en primer plano y falla cerrado si falta un dato:
+
+```powershell
+.\scripts\start-field-access.ps1 `
+  -AllowedIps "<IP-TABLET>,<IP-CELULAR>" `
+  -PfxPath "<CERTIFICADO-CON-SAN-PARA-192.168.1.8.pfx>" `
+  -BindAddress "192.168.1.8" `
+  -Port 9443
+```
+
+La clave PFX se solicita interactivamente y no se escribe en el repositorio.
+Para mTLS, agregar `-ClientCaPath "<CA-CLIENTES.pem>"`. El certificado servidor
+debe ser confiable en ambos dispositivos; no se deben ignorar advertencias TLS.
+
+La puerta permite lecturas de la consola y solamente mutaciones necesarias para
+el ensayo, sensores, mensajeria, mision, plan y sincronizacion. Las mutaciones
+administrativas permanecen bloqueadas. Core sigue escuchando exclusivamente en
+`127.0.0.1:8787`.
+
 ## Central TAK
 
 La prueba externa requiere endpoint autorizado, CA, certificado y clave de
@@ -70,3 +91,13 @@ afecta la operacion offline.
 GATE 31 solo se considera completado cuando las once puertas muestran `PASS` y
 la consola registra el cierre. Las pruebas unitarias validan el contrato de
 evidencia, pero no sustituyen la salida con hardware.
+
+## Ejecucion actual
+
+- Core: operativo en `127.0.0.1:8787`.
+- Interfaz LAN detectada: `192.168.1.8/24`.
+- PMTiles: `buenos-aires-argentina-10km.pmtiles` aprobado.
+- Ensayo: `RUNNING`, 1 puerta aprobada y 10 pendientes.
+- Dispositivos visibles: ninguno; deben conectarse a la misma LAN.
+- Central: `LOCAL_ONLY`; falta endpoint y material mTLS autorizado.
+- Validacion de software: 137/137 pruebas y security scan aprobados.
