@@ -8,8 +8,8 @@
     <link rel="manifest" href="/command/manifest.webmanifest">
     <title>TRILYNK Command</title>
     <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
-    <link rel="stylesheet" href="/command/styles.css?v=gate-32-field-shell-3">
-    <link rel="stylesheet" href="/command/field-shell.css?v=gate-32-field-shell-3">
+    <link rel="stylesheet" href="/command/styles.css?v=gate-02-responsive-shell-4">
+    <link rel="stylesheet" href="/command/field-shell.css?v=gate-02-responsive-shell-4">
   </head>
   <body>
     <div class="shell">
@@ -17,7 +17,7 @@
       <div class="shell-corner corner-tr" aria-hidden="true"></div>
       <div class="shell-corner corner-bl" aria-hidden="true"></div>
       <div class="shell-corner corner-br" aria-hidden="true"></div>
-      <aside class="sidebar">
+      <aside class="sidebar" id="shell-navigation" aria-label="Navegacion principal">
         <div class="brand">
           <div class="mark" aria-hidden="true"></div>
           <div>
@@ -40,6 +40,11 @@
           <button class="nav-button" type="button" data-view="release"><span class="nav-icon">RLS</span><span>LIBERACION</span></button>
           <button class="nav-button nav-sos" type="button" data-view="sos"><span class="nav-icon">SOS</span><span>SOS</span></button>
         </nav>
+        <div class="sidebar-mode-control field-only" role="group" aria-label="Modo de interfaz">
+          <span>INTERFAZ</span>
+          <button class="tool-button" type="button" data-shell-mode="CAMPO">CAMPO</button>
+          <button class="tool-button" type="button" data-shell-mode="COMANDO">COMANDO</button>
+        </div>
         <div class="sidebar-footer">
           <span class="status-dot" id="node-dot"></span>
           <span id="node-label">Sin datos</span>
@@ -49,12 +54,12 @@
       <main class="main">
         <header class="topbar">
           <div class="field-shell-controls" aria-label="Composicion de interfaz">
-            <button class="icon-button field-only" id="shell-nav-toggle" type="button" title="Abrir menu">MENU</button>
+            <button class="icon-button field-only" id="shell-nav-toggle" type="button" title="Abrir menu" aria-label="Abrir navegacion" aria-expanded="false" aria-controls="shell-navigation">MENU</button>
             <div class="shell-mode-control" role="group" aria-label="Modo de interfaz">
               <button class="icon-button" type="button" data-shell-mode="CAMPO">CAMPO</button>
               <button class="icon-button" type="button" data-shell-mode="COMANDO">COMANDO</button>
             </div>
-            <button class="icon-button field-only" id="shell-context-toggle" type="button" title="Abrir informacion contextual">INFO</button>
+            <button class="icon-button field-only" id="shell-context-toggle" type="button" title="Abrir informacion contextual" aria-label="Abrir informacion contextual" aria-expanded="false">INFO</button>
           </div>
           <div class="mission-title">
             <span class="brand-line">TRILYNK</span>
@@ -85,11 +90,11 @@
                   <span class="map-mode" id="map-renderer-mode">TOPO DEMO</span>
                   <button class="tool-button" id="map-zoom-in" type="button" title="Acercar mapa">+</button>
                   <button class="tool-button" id="map-zoom-out" type="button" title="Alejar mapa">-</button>
-                  <button class="tool-button" id="browser-gps" type="button">Activar GPS real</button>
-                  <button class="tool-button" id="gps-center" type="button">Centrar</button>
-                  <button class="tool-button" id="gps-follow" type="button">Seguir</button>
-                  <button class="tool-button" id="gps-camera-mode" type="button">Libre</button>
-                  <button class="tool-button" id="gps-register" type="button">Reg GPS</button>
+                  <button class="tool-button" id="browser-gps" type="button" title="Activar GPS real"><span class="command-label">Activar GPS real</span><span class="field-label">GPS</span></button>
+                  <button class="tool-button" id="gps-center" type="button" title="Centrar en el operador"><span class="command-label">Centrar</span><span class="field-label">MI</span></button>
+                  <button class="tool-button" id="gps-follow" type="button" title="Seguir al operador"><span class="command-label">Seguir</span><span class="field-label">SEG</span></button>
+                  <button class="tool-button" id="gps-camera-mode" type="button" title="Modo de camara"><span class="command-label">Libre</span><span class="field-label">VISTA</span></button>
+                  <button class="tool-button" id="gps-register" type="button" title="Registrar posicion GPS"><span class="command-label">Reg GPS</span><span class="field-label">REG</span></button>
                 </div>
               </div>
               <div class="mission-map mission-map-large" id="mission-map">
@@ -144,7 +149,7 @@
               </div>
             </section>
 
-            <aside class="map-side">
+            <aside class="map-side" id="field-context-overview" aria-label="Informacion contextual del mapa">
               <section class="panel compact-panel gps-widget">
                 <div class="section-head mini-head">
                   <h3>GPS OPERADOR</h3>
@@ -434,6 +439,7 @@
                   <button class="tool-button" id="plan-zoom-in" type="button" title="Acercar">+</button>
                   <button class="tool-button" id="plan-zoom-out" type="button" title="Alejar">-</button>
                   <button class="tool-button" id="plan-fit-route" type="button">ENCUADRAR</button>
+                  <button class="tool-button field-only" id="shell-plan-tools-toggle" type="button" aria-label="Abrir herramientas de edicion del plan" aria-expanded="false" aria-controls="field-plan-tools">EDITAR</button>
                 </div>
               </div>
 
@@ -450,6 +456,7 @@
                 </div>
               </div>
 
+              <div class="plan-field-tools" id="field-plan-tools">
               <div class="plan-editor" aria-label="Herramientas de edicion del plan">
                 <input id="plan-point-label" maxlength="80" value="Nuevo punto" aria-label="Nombre del punto">
                 <select id="plan-point-role" aria-label="Tipo de punto">
@@ -488,9 +495,10 @@
                 <button class="button amber" id="plan-publish" type="button">Publicar CoT</button>
               </div>
               <p class="config-note" id="plan-note">Plan persistente local.</p>
+              </div>
             </section>
 
-            <aside class="plan-side">
+            <aside class="plan-side" id="field-context-plan" aria-label="Informacion contextual del plan">
               <section class="panel compact-panel">
                 <h3 id="plan-name">PLAN: RUTA NORTE</h3>
                 <div class="metric-row"><span>DISTANCIA</span><strong id="plan-distance">8.6 km</strong></div>
@@ -1507,8 +1515,8 @@
         <section class="toast" id="toast" aria-live="polite"></section>
       </main>
     </div>
-    <button class="field-sos" id="field-sos" type="button" aria-label="Abrir gestion SOS">SOS</button>
-    <div class="shell-backdrop" id="shell-backdrop"></div>
+    <button class="field-sos" id="field-sos" type="button" aria-label="Abrir gestion SOS; no envia una alerta" title="Abrir gestion SOS; requiere confirmacion">SOS</button>
+    <div class="shell-backdrop" id="shell-backdrop" aria-hidden="true"></div>
 
     <section class="login-screen" id="login-screen" aria-labelledby="login-title">
       <form class="login-panel" id="login-form">
@@ -1531,6 +1539,6 @@
       </form>
     </section>
 
-    <script src="/command/app.js?v=gate-32-field-shell-3" type="module"></script>
+    <script src="/command/app.js?v=gate-02-responsive-shell-4" type="module"></script>
   </body>
 </html>

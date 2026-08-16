@@ -1,18 +1,53 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import test from "node:test";
-import { selectLayoutProfile, resolveShellMode, SHELL_PROFILES } from "../public/command/responsive-shell.js";
+import {
+  contextTargetForView,
+  nextPanelState,
+  resolveShellMode,
+  selectLayoutProfile,
+  SHELL_PANELS,
+  SHELL_PROFILES,
+  viewportState
+} from "../public/command/responsive-shell.js";
 import { CAMERA_MODE, distanceToBoundsKm, GPS_STATUS, gpsStatusAfterEvent, isFreshGpsSample, pointInBounds } from "../public/command/gps-domain.js";
 import { smallestVerifiedMapForPoint, validateMapCatalog, verifiedFallback } from "../public/command/map-catalog.js";
 
 test("selects real phone, tablet and command layouts without CSS scaling", () => {
   assert.equal(selectLayoutProfile({ width: 800, height: 360, touch: true }), SHELL_PROFILES.PHONE_LANDSCAPE);
+  assert.equal(selectLayoutProfile({ width: 915, height: 412, touch: true }), SHELL_PROFILES.PHONE_LANDSCAPE);
+  assert.equal(selectLayoutProfile({ width: 412, height: 915, touch: true }), SHELL_PROFILES.PHONE_PORTRAIT);
   assert.equal(selectLayoutProfile({ width: 360, height: 800, touch: true }), SHELL_PROFILES.PHONE_PORTRAIT);
-  assert.equal(selectLayoutProfile({ width: 915, height: 600, touch: true }), SHELL_PROFILES.TABLET);
+  assert.equal(selectLayoutProfile({ width: 1024, height: 768, touch: true }), SHELL_PROFILES.TABLET);
   assert.equal(selectLayoutProfile({ width: 1280, height: 800, touch: false }), SHELL_PROFILES.COMMAND);
+  assert.equal(selectLayoutProfile({ width: 0, height: 800, touch: true }), SHELL_PROFILES.COMMAND);
   assert.equal(resolveShellMode({ profile: SHELL_PROFILES.PHONE_LANDSCAPE }), "CAMPO");
   assert.equal(resolveShellMode({ profile: SHELL_PROFILES.COMMAND }), "COMANDO");
   assert.equal(resolveShellMode({ profile: SHELL_PROFILES.PHONE_LANDSCAPE, manualMode: "COMANDO" }), "COMANDO");
+});
+
+test("keeps navigation, context and plan editing mutually exclusive", () => {
+  assert.equal(contextTargetForView("overview"), "field-context-overview");
+  assert.equal(contextTargetForView("plan"), "field-context-plan");
+  assert.equal(contextTargetForView("operations"), "");
+  assert.equal(nextPanelState(SHELL_PANELS.NONE, "TOGGLE_NAVIGATION"), SHELL_PANELS.NAVIGATION);
+  assert.equal(nextPanelState(SHELL_PANELS.NAVIGATION, "TOGGLE_CONTEXT", true), SHELL_PANELS.CONTEXT);
+  assert.equal(nextPanelState(SHELL_PANELS.CONTEXT, "TOGGLE_EDITOR", true, true), SHELL_PANELS.EDITOR);
+  assert.equal(nextPanelState(SHELL_PANELS.EDITOR, "TOGGLE_EDITOR", true, true), SHELL_PANELS.NONE);
+  assert.equal(nextPanelState(SHELL_PANELS.NONE, "TOGGLE_EDITOR", true, false), SHELL_PANELS.NONE);
+});
+
+test("uses the visual viewport and detects the on-screen keyboard", () => {
+  assert.deepEqual(viewportState({ layoutHeight: 915, visualHeight: 915, offsetTop: 0 }), {
+    usableHeight: 915,
+    offsetTop: 0,
+    keyboardOpen: false
+  });
+  assert.deepEqual(viewportState({ layoutHeight: 915, visualHeight: 430, offsetTop: 12 }), {
+    usableHeight: 430,
+    offsetTop: 12,
+    keyboardOpen: true
+  });
 });
 
 test("models honest GPS transitions, stale samples and camera modes", () => {
@@ -72,6 +107,8 @@ test("PWA manifest is standalone and service worker bypasses PMTiles range reque
   assert.match(fieldCss, /overflow-x:\s*hidden/);
   assert.match(fieldCss, /100dvh/);
   assert.match(fieldCss, /safe-area-inset/);
+  assert.match(fieldCss, /plan-tools-open/);
+  assert.match(fieldCss, /--trilynk-viewport-height/);
 });
 
 test("rotation resizes the existing map and GPS lifecycle cleans up its watcher", async () => {
@@ -80,7 +117,10 @@ test("rotation resizes the existing map and GPS lifecycle cleans up its watcher"
   const app = await fs.readFile(new URL("../public/command/app.js", import.meta.url), "utf8");
   assert.match(shell, /orientationchange/);
   assert.match(shell, /ResizeObserver/);
-  assert.match(shell, /setTimeout\(onMapResize, 120\)/);
+  assert.match(shell, /visualViewport/);
+  assert.match(shell, /requestAnimationFrame/);
+  assert.match(shell, /resizeDelayMs/);
+  assert.match(shell, /planToolsButton/);
   assert.match(mapRuntime, /map\?\.resize\(\)/);
   assert.match(mapRuntime, /map\.getCenter\(\)/);
   assert.match(mapRuntime, /map\.getZoom\(\)/);

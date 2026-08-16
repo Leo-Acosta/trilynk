@@ -1,4 +1,4 @@
-const CACHE = "trilynk-field-shell-v3";
+const CACHE = "trilynk-gate-02-responsive-shell-v4";
 const SHELL = [
   "/command",
   "/command/index.html",

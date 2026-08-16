@@ -30,7 +30,7 @@ alternativa conservadora y reversible; no se elige silenciosamente.
 |---|---|---|
 | 0 | Baseline, custodia y trazabilidad | APROBADO |
 | 1 | Documentacion integrada | GO CON CONDICIONES |
-| 2 | ResponsiveShell y Modo Campo | PARCIAL, automatizacion aprobada |
+| 2 | ResponsiveShell y Modo Campo | APROBADO SOFTWARE; validacion fisica en GATE 15 |
 | 3 | Cartografia offline y paquetes | APROBADO, 10 km + 50 km |
 | 4 | Ubicacion real en tiempo real | PARCIAL, falta validacion fisica |
 | 5 | Brujula real y orientacion | PARCIAL, web no validada; Android compila |
@@ -59,8 +59,7 @@ equivale a validacion fisica.
 
 ## Proxima prioridad
 
-1. Completar evidencia fisica de GATE 2 en telefono y tableta.
-2. Cerrar GATE 4 con movimiento real, stale, permisos y fuera de cobertura.
-3. Cerrar GATE 5 con magnetometro real, rotacion y calibracion.
-4. Implementar GATE 6 antes de iniciar nuevas capacidades CONTINUUM.
-
+1. Cerrar GATE 4 con movimiento real, stale, permisos y fuera de cobertura.
+2. Cerrar GATE 5 con magnetometro real, rotacion y calibracion.
+3. Implementar GATE 6 antes de iniciar nuevas capacidades CONTINUUM.
+4. Ejecutar en GATE 15 la matriz fisica pendiente de GATE 2.

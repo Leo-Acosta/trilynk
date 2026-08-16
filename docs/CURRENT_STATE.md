@@ -17,9 +17,9 @@ analizado por lint y ensamblado con toolchain portable.
 
 Prioridad de continuidad:
 
-1. Cerrar GATE 2 con evidencia reproducible en telefono y tableta.
-2. Cerrar GATE 4 y GATE 5 con GPS y brujula fisicos.
-3. Implementar GATE 6 como contrato PNT con procedencia e incertidumbre.
+1. Cerrar GATE 4 y GATE 5 con GPS y brujula fisicos.
+2. Implementar GATE 6 como contrato PNT con procedencia e incertidumbre.
+3. Ejecutar en GATE 15 la matriz fisica pendiente del GATE 2 aprobado por software.
 4. Mantener GATE 17 CONTINUUM en NO-GO hasta completar esos prerequisitos.
 
 ## Punto estable

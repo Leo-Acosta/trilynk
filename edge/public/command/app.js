@@ -26,7 +26,7 @@ import {
 } from "./gps-domain.js";
 import { smallestVerifiedMapForPoint, validateMapCatalog, verifiedFallback } from "./map-catalog.js";
 
-const CLIENT_BUILD = "gate-32-field-shell-3";
+const CLIENT_BUILD = "gate-02-responsive-shell-4";
 const MAP_STATUS_RETRY_DELAYS_MS = [0, 400, 1200];
 const MAP_RENDER_RETRY_DELAYS_MS = [0, 600, 1600];
 
@@ -2849,7 +2849,7 @@ function createOfflineMapGuard({ containerId = "offline-map-layer", onMapClick =
       }
       try {
         importAttempt += 1;
-        const module = await import(`./offline-map.js?v=gate-32-field-shell-3&r=${importAttempt}`);
+        const module = await import(`./offline-map.js?v=${CLIENT_BUILD}&r=${importAttempt}`);
         runtime = module.createOfflineMapRuntime({
           containerId,
           onEvent: auditMapEvent,
@@ -3233,6 +3233,7 @@ async function applyOperationRetention() {
 
 function showView(name) {
   currentView = name;
+  responsiveShell.setActiveView(name);
   const titles = {
     overview: ["OPERACION CONDOR 01", "Mapa operativo local"],
     operations: ["COMUNICACIONES", "Canales, mensajes, PTT y senalizacion multimedia."],
