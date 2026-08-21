@@ -25,6 +25,11 @@ const MUTATING_PATHS = [
   /^\/v1\/deployment-drill\/steps\/[^/]+$/,
   /^\/v1\/deployment-drill\/complete$/,
   /^\/v1\/chat\/messages$/,
+  /^\/v1\/chat\/conversations$/,
+  /^\/v1\/chat\/messages\/[^/]+\/receipts$/,
+  /^\/v1\/chat\/attachments$/,
+  /^\/v1\/chat\/attachments\/[^/]+\/chunks\/\d+$/,
+  /^\/v1\/chat\/attachments\/[^/]+\/(?:complete|cancel)$/,
   /^\/v1\/mission\/config$/,
   /^\/v1\/mission\/config\/validate$/,
   /^\/v1\/mission\/config\/activate$/,
@@ -35,12 +40,16 @@ const MUTATING_PATHS = [
   /^\/v1\/maps\/prepare$/,
   /^\/v1\/maps\/activate$/,
   /^\/v1\/mission\/records$/,
+  /^\/v1\/mission\/entities$/,
   /^\/v1\/location\/records$/,
   /^\/v1\/location\/audit$/,
   /^\/v1\/compass\/audit$/,
+  /^\/v1\/pnt\/audit$/,
+  /^\/v1\/communications\/evaluate$/,
   /^\/v1\/media\/sessions$/,
   /^\/v1\/media\/sessions\/[^/]+\/activate$/,
   /^\/v1\/media\/sessions\/[^/]+\/end$/,
+  /^\/v1\/media\/health-check$/,
   /^\/v1\/lora\/send$/,
   /^\/v1\/air\/commands$/
 ];
@@ -51,12 +60,14 @@ export class LocalFirewall {
     maxRequestsPerMinute = 120,
     maxReadRequestsPerMinute = 600,
     maxAssetRequestsPerMinute = 1200,
+    maxAttachmentChunksPerMinute = 600,
     auditLog
   } = {}) {
     this.allowedHosts = new Set(allowedHosts);
     this.maxRequestsPerMinute = maxRequestsPerMinute;
     this.maxReadRequestsPerMinute = maxReadRequestsPerMinute;
     this.maxAssetRequestsPerMinute = maxAssetRequestsPerMinute;
+    this.maxAttachmentChunksPerMinute = maxAttachmentChunksPerMinute;
     this.auditLog = auditLog;
     this.buckets = new Map();
   }
@@ -100,6 +111,7 @@ export class LocalFirewall {
       maxRequestsPerMinute: this.maxRequestsPerMinute,
       maxReadRequestsPerMinute: this.maxReadRequestsPerMinute,
       maxAssetRequestsPerMinute: this.maxAssetRequestsPerMinute,
+      maxAttachmentChunksPerMinute: this.maxAttachmentChunksPerMinute,
       allowedMethods: [...SAFE_METHODS],
       mutatingPaths: MUTATING_PATHS.map((pattern) => pattern.source)
     };
@@ -115,6 +127,9 @@ export class LocalFirewall {
   }
 
   rateClassFor(pathname, method) {
+    if (method === "POST" && /^\/v1\/chat\/attachments\/[^/]+\/chunks\/\d+$/.test(pathname)) {
+      return "attachment-chunk";
+    }
     if (method === "GET" && (
       pathname === "/command" ||
       pathname.startsWith("/command/") ||
@@ -127,6 +142,7 @@ export class LocalFirewall {
   }
 
   limitFor(rateClass) {
+    if (rateClass === "attachment-chunk") return this.maxAttachmentChunksPerMinute;
     if (rateClass === "asset") return this.maxAssetRequestsPerMinute;
     if (rateClass === "read") return this.maxReadRequestsPerMinute;
     return this.maxRequestsPerMinute;

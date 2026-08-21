@@ -37,6 +37,19 @@ test("serves command assets with no-store cache policy", async (t) => {
   await close();
 });
 
+test("serves encoded offline cartography glyph paths from the local project", async (t) => {
+  const { baseUrl, close } = await startTestServer(t);
+  const response = await fetch(
+    `${baseUrl}/maps/assets/fonts/Noto%20Sans%20Medium/0-255.pbf`
+  );
+  const glyphs = await response.arrayBuffer();
+
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /application\/x-protobuf/);
+  assert.ok(glyphs.byteLength > 1_000);
+  await close();
+});
+
 test("does not serve path traversal outside command root", async (t) => {
   const { baseUrl, close } = await startTestServer(t);
   const response = await fetch(`${baseUrl}/command/../package.json`);

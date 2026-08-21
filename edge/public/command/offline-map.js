@@ -1,12 +1,25 @@
 import * as maplibregl from "/vendor/maplibre/maplibre-gl.mjs?v=gate-31-map-recovery-2";
+import {
+  CARTOGRAPHY_GROUPS,
+  cartographyDensitySettings,
+  describeCartographicFeature,
+  matchesCartographyQuery,
+  verifiedFeatureName
+} from "./cartography-domain.js";
 
 let protocolRegistered = false;
 let pmtilesLoader = null;
 const VIEW_MIN_ZOOM = 5;
 const VIEW_MAX_ZOOM = 22;
 const PLAN_FIT_MAX_ZOOM = 18;
+const SEARCHABLE_SOURCE_LAYERS = ["roads", "places", "pois", "water"];
+const INSPECTABLE_STYLE_LAYERS = [
+  "poi-labels", "pois-hospitals", "pois-reference", "pois-parks",
+  "place-labels", "road-labels-major", "road-labels-minor", "road-labels-paths",
+  "water-labels", "mission-record-points"
+];
 
-export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMapClick = null, onUserPan = null } = {}) {
+export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMapClick = null, onUserPan = null, onEntitySelect = null, onFeatureInspect = null } = {}) {
   const container = document.getElementById(containerId);
   let map = null;
   let activeName = null;
@@ -18,6 +31,11 @@ export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMap
   let pendingRecords = [];
   let pendingPlan = null;
   let pendingPlanOptions = {};
+  let pendingEntities = [];
+  let pendingEntityOptions = {};
+  let entityMarkers = [];
+  let cartographyDensity = "MEDIA";
+  const cartographyVisibility = new Map(Object.keys(CARTOGRAPHY_GROUPS).map((group) => [group, true]));
 
   async function load(status) {
     const activeMap = status?.activeMap;
@@ -61,6 +79,7 @@ export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMap
           logoPosition: "bottom-left"
         });
         map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+        map.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-right");
         map.on("load", () => {
           loaded = true;
           lastError = "";
@@ -71,14 +90,17 @@ export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMap
           syncViewState();
           renderRecords(pendingRecords);
           renderPlan(pendingPlan, pendingPlanOptions);
+          renderEntities(pendingEntities, pendingEntityOptions);
+          applyCartographyPresentation();
           onEvent("offline_map_activated", { map: activeMap.name });
         });
-        if (typeof onMapClick === "function") {
-          map.on("click", (event) => onMapClick({
-            lon: event.lngLat.lng,
-            lat: event.lngLat.lat
-          }));
-        }
+        map.on("click", (event) => {
+          const inspected = inspectFeatureAt(event.point, event.lngLat);
+          if (inspected) onFeatureInspect?.(inspected);
+          onMapClick?.({ lon: event.lngLat.lng, lat: event.lngLat.lat, inspected: Boolean(inspected) });
+        });
+        map.on("mouseenter", INSPECTABLE_STYLE_LAYERS, () => { map.getCanvas().style.cursor = "pointer"; });
+        map.on("mouseleave", INSPECTABLE_STYLE_LAYERS, () => { map.getCanvas().style.cursor = ""; });
         map.on("moveend", syncViewState);
         map.on("zoomend", syncViewState);
         if (typeof onUserPan === "function") map.on("dragstart", () => onUserPan());
@@ -112,7 +134,17 @@ export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMap
     } else {
       operatorMarker.setLngLat(lngLat);
     }
+    const markerElement = operatorMarker.getElement();
+    markerElement.dataset.gpsStatus = String(location.operationalStatus ?? "TRACKING");
+    markerElement.title = `${location.operationalStatus ?? "TRACKING"} / ${location.quality ?? "SIN CALIDAD"}`;
     updateAccuracyCircle(lngLat, Number(location.accuracy ?? 0));
+    const color = ["LOST", "ERROR"].includes(location.operationalStatus)
+      ? "#ff3b30"
+      : ["STALE", "DEGRADED"].includes(location.operationalStatus)
+        ? "#ff9900"
+        : "#53e025";
+    if (map.getLayer("operator-accuracy-fill")) map.setPaintProperty("operator-accuracy-fill", "fill-color", color);
+    if (map.getLayer("operator-accuracy-line")) map.setPaintProperty("operator-accuracy-line", "line-color", color);
   }
 
   function center(location) {
@@ -223,6 +255,51 @@ export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMap
     upsertGeoJson("plan-points", pointData);
   }
 
+  function renderEntities(entities = [], options = {}) {
+    pendingEntities = Array.isArray(entities) ? entities : [];
+    pendingEntityOptions = options && typeof options === "object" ? options : {};
+    clearEntityMarkers();
+    if (!map || !map.isStyleLoaded()) return;
+
+    pendingEntities.filter(validCoordinate).forEach((entity) => {
+      const element = document.createElement("button");
+      element.type = "button";
+      element.className = `operational-entity-marker type-${safeClass(entity.type)} state-${safeClass(entity.status)}`;
+      if (entity.id === pendingEntityOptions.selectedEntityId) element.classList.add("is-selected");
+      element.setAttribute("aria-label", `${entity.name}, ${entity.type}, ${entity.status}`);
+      element.title = `${entity.name} / ${entity.type} / ${entity.status} / ${entity.source}`;
+
+      const symbol = document.createElement("span");
+      symbol.className = "entity-symbol";
+      symbol.textContent = entitySymbol(entity.type);
+      const label = document.createElement("span");
+      label.className = "entity-map-label";
+      label.textContent = `${entity.name} · ${entity.status}`;
+      element.append(symbol, label);
+      element.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onEntitySelect?.(entity.id);
+      });
+      entityMarkers.push(new maplibregl.Marker({ element, anchor: "center" })
+        .setLngLat([Number(entity.lon), Number(entity.lat)])
+        .addTo(map));
+    });
+
+    const trackFeatures = pendingEntityOptions.showTracks === false ? [] : pendingEntities
+      .filter((entity) => ["GPS", "COT"].includes(entity.source) && (entity.history?.length ?? 0) >= 2)
+      .map((entity) => ({
+        type: "Feature",
+        properties: { id: entity.id, status: entity.status, type: entity.type },
+        geometry: {
+          type: "LineString",
+          coordinates: entity.history.filter(validCoordinate).map((point) => [Number(point.lon), Number(point.lat)])
+        }
+      }))
+      .filter((feature) => feature.geometry.coordinates.length >= 2);
+    upsertGeoJson("entity-tracks", featureCollection(trackFeatures));
+  }
+
   function fitPlan(plan = pendingPlan) {
     const points = (plan?.waypoints ?? []).filter(validCoordinate);
     if (!map || !loaded || !points.length) return false;
@@ -243,6 +320,94 @@ export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMap
     }[layer] ?? [];
     ids.forEach((id) => map.getLayer(id) && map.setLayoutProperty(id, "visibility", visible ? "visible" : "none"));
     return ids.length > 0;
+  }
+
+  function setCartographyLayerVisibility(group, visible) {
+    if (!Object.hasOwn(CARTOGRAPHY_GROUPS, group)) return false;
+    cartographyVisibility.set(group, Boolean(visible));
+    applyCartographyPresentation();
+    return true;
+  }
+
+  function setLabelDensity(value) {
+    cartographyDensity = cartographyDensitySettings(value).density;
+    applyCartographyPresentation();
+    return cartographyDensity;
+  }
+
+  function searchLocal(query, limit = 24) {
+    if (!map || !loaded || String(query ?? "").trim().length < 2) return [];
+    const seen = new Set();
+    const results = [];
+    for (const sourceLayer of SEARCHABLE_SOURCE_LAYERS) {
+      const features = map.querySourceFeatures("offline", { sourceLayer });
+      for (const feature of features) {
+        if (!matchesCartographyQuery(feature.properties, query)) continue;
+        const name = verifiedFeatureName(feature.properties);
+        const key = `${sourceLayer}:${name}:${feature.properties?.kind ?? ""}`;
+        if (!name || seen.has(key)) continue;
+        seen.add(key);
+        const coordinate = representativeCoordinate(feature.geometry);
+        results.push({
+          ...describeCartographicFeature({ properties: feature.properties, sourceLayer }),
+          coordinate
+        });
+        if (results.length >= limit) return results;
+      }
+    }
+    return results;
+  }
+
+  function focusSearchResult(result) {
+    const coordinate = result?.coordinate;
+    if (!map || !Array.isArray(coordinate) || coordinate.length < 2) return false;
+    map.easeTo({ center: coordinate, zoom: Math.max(map.getZoom(), 15), duration: 420 });
+    return true;
+  }
+
+  function inspectFeatureAt(point, lngLat) {
+    if (!map || !map.isStyleLoaded()) return null;
+    const layers = INSPECTABLE_STYLE_LAYERS.filter((id) => map.getLayer(id));
+    const feature = map.queryRenderedFeatures(point, { layers })[0];
+    if (!feature) return null;
+    if (feature.layer.id === "mission-record-points") {
+      return {
+        name: String(feature.properties?.label || "Registro de mision"),
+        kind: String(feature.properties?.type || "MARKER"),
+        kindLabel: "Registro de mision",
+        sourceLayer: "mission-records",
+        layerId: feature.layer.id,
+        provenance: String(feature.properties?.source || "Core/Edge local"),
+        verified: true,
+        coordinate: [lngLat.lng, lngLat.lat]
+      };
+    }
+    const description = describeCartographicFeature({
+      properties: feature.properties,
+      sourceLayer: feature.sourceLayer,
+      layerId: feature.layer.id
+    });
+    if (!description.verified) return null;
+    return { ...description, coordinate: [lngLat.lng, lngLat.lat] };
+  }
+
+  function applyCartographyPresentation() {
+    if (!map || !map.isStyleLoaded()) return;
+    const density = cartographyDensitySettings(cartographyDensity);
+    for (const [group, layerIds] of Object.entries(CARTOGRAPHY_GROUPS)) {
+      const enabled = cartographyVisibility.get(group) !== false;
+      layerIds.forEach((layerId) => {
+        if (!map.getLayer(layerId)) return;
+        let visible = enabled;
+        if (layerId === "road-labels-minor") visible = visible && density.showMinorRoadLabels;
+        if (layerId === "road-labels-paths") visible = visible && density.showPathLabels;
+        if (layerId === "poi-labels") visible = visible && density.showPoiLabels;
+        map.setLayoutProperty(layerId, "visibility", visible ? "visible" : "none");
+        if (map.getLayer(layerId)?.type === "symbol") {
+          map.setLayoutProperty(layerId, "text-padding", density.textPadding);
+        }
+      });
+    }
   }
 
   function isActive() {
@@ -267,13 +432,20 @@ export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMap
         height: Math.round(bounds.height)
       } : null,
       center: map ? [map.getCenter().lng, map.getCenter().lat] : null,
-      zoom: map ? map.getZoom() : null
+      zoom: map ? map.getZoom() : null,
+      cartography: {
+        density: cartographyDensity,
+        groups: Object.fromEntries(cartographyVisibility),
+        glyphs: "LOCAL_NOTO_SANS_LATIN",
+        sprite: "LOCAL_TRILYNK_DARK"
+      }
     };
   }
 
   function destroy() {
     resizeObserver?.disconnect();
     resizeObserver = null;
+    clearEntityMarkers();
     if (map) {
       map.remove();
       map = null;
@@ -335,6 +507,24 @@ export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMap
         }
       });
     }
+    if (sourceId === "entity-tracks") {
+      map.addLayer({
+        id: "entity-track-lines",
+        type: "line",
+        source: sourceId,
+        paint: {
+          "line-color": ["match", ["get", "status"], "LIVE", "#53e025", "STALE", "#ffad1f", "#ff3b3b"],
+          "line-width": 3,
+          "line-opacity": 0.76,
+          "line-dasharray": [2, 1]
+        }
+      });
+    }
+  }
+
+  function clearEntityMarkers() {
+    entityMarkers.forEach((marker) => marker.remove());
+    entityMarkers = [];
   }
 
   function waitForMapLoad(candidate, mapName, timeoutMs = 15_000) {
@@ -415,12 +605,44 @@ export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMap
     setBearing,
     renderRecords,
     renderPlan,
+    renderEntities,
     fitPlan,
     setPlanLayerVisibility,
+    setCartographyLayerVisibility,
+    setLabelDensity,
+    searchLocal,
+    focusSearchResult,
     isActive,
     diagnostics,
     destroy
   };
+}
+
+function representativeCoordinate(geometry) {
+  if (!geometry) return null;
+  if (geometry.type === "Point") return geometry.coordinates;
+  if (geometry.type === "LineString") return geometry.coordinates[Math.floor(geometry.coordinates.length / 2)] ?? null;
+  if (geometry.type === "Polygon") return geometry.coordinates?.[0]?.[0] ?? null;
+  if (geometry.type === "MultiPoint") return geometry.coordinates?.[0] ?? null;
+  if (geometry.type === "MultiLineString") return geometry.coordinates?.[0]?.[0] ?? null;
+  return null;
+}
+
+function entitySymbol(type) {
+  return ({
+    OPERATOR: "OP",
+    TEAM: "TM",
+    RELAY: "RL",
+    WAYPOINT: "WP",
+    CHECKPOINT: "CP",
+    VEHICLE: "VH",
+    SENSOR: "SN",
+    ASSET: "AS"
+  })[String(type).toUpperCase()] ?? "EN";
+}
+
+function safeClass(value) {
+  return String(value ?? "unknown").toLowerCase().replace(/[^a-z0-9_-]/g, "");
 }
 
 function featureCollection(features) {
@@ -487,13 +709,23 @@ function browserLabel() {
 }
 
 function buildVectorStyle({ archiveUrl, mapName }) {
+  const verifiedName = ["coalesce", ["get", "name:es"], ["get", "name"], ["get", "ref"], ""];
+  const hasVerifiedName = [">", ["length", verifiedName], 0];
+  const majorRoadKinds = ["literal", ["highway", "major_road", "trunk", "motorway"]];
+  const pathKinds = ["literal", ["path", "track", "pedestrian"]];
+  const healthKinds = ["literal", ["hospital", "clinic", "doctors"]];
+  const referenceKinds = ["literal", ["school", "university", "police", "fire_station", "station", "train_station", "bus_stop", "subway"]];
+  const parkKinds = ["literal", ["park", "playground", "garden"]];
   return {
     version: 8,
     name: `TRILYNK Offline ${mapName}`,
+    glyphs: `${window.location.origin}/maps/assets/fonts/{fontstack}/{range}.pbf`,
+    sprite: `${window.location.origin}/maps/assets/sprites/trilynk-dark`,
     sources: {
       offline: {
         type: "vector",
-        url: `pmtiles://${archiveUrl}`
+        url: `pmtiles://${archiveUrl}`,
+        attribution: "Protomaps / © OpenStreetMap contributors"
       }
     },
     layers: [
@@ -508,6 +740,14 @@ function buildVectorStyle({ archiveUrl, mapName }) {
         source: "offline",
         "source-layer": "earth",
         paint: { "fill-color": "#13201d" }
+      },
+      {
+        id: "landcover",
+        type: "fill",
+        source: "offline",
+        "source-layer": "landcover",
+        maxzoom: 8,
+        paint: { "fill-color": "#19382b", "fill-opacity": 0.52 }
       },
       {
         id: "landuse-parks",
@@ -538,12 +778,26 @@ function buildVectorStyle({ archiveUrl, mapName }) {
         }
       },
       {
+        id: "roads-paths",
+        type: "line",
+        source: "offline",
+        "source-layer": "roads",
+        minzoom: 12,
+        filter: ["in", ["get", "kind"], pathKinds],
+        paint: {
+          "line-color": "#8bb27c",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 12, 0.7, 16, 2],
+          "line-dasharray": [2, 2],
+          "line-opacity": 0.82
+        }
+      },
+      {
         id: "roads-minor",
         type: "line",
         source: "offline",
         "source-layer": "roads",
         minzoom: 12,
-        filter: ["!", ["in", ["get", "kind"], ["literal", ["highway", "major_road", "trunk", "motorway"]]]],
+        filter: ["all", ["!", ["in", ["get", "kind"], majorRoadKinds]], ["!", ["in", ["get", "kind"], pathKinds]]],
         paint: {
           "line-color": "#738896",
           "line-width": ["interpolate", ["linear"], ["zoom"], 12, 0.55, 15, 1.8],
@@ -555,7 +809,7 @@ function buildVectorStyle({ archiveUrl, mapName }) {
         type: "line",
         source: "offline",
         "source-layer": "roads",
-        filter: ["in", ["get", "kind"], ["literal", ["highway", "major_road", "trunk", "motorway"]]],
+        filter: ["in", ["get", "kind"], majorRoadKinds],
         paint: {
           "line-color": "#031018",
           "line-width": ["interpolate", ["linear"], ["zoom"], 8, 1.8, 15, 7]
@@ -566,7 +820,7 @@ function buildVectorStyle({ archiveUrl, mapName }) {
         type: "line",
         source: "offline",
         "source-layer": "roads",
-        filter: ["in", ["get", "kind"], ["literal", ["highway", "major_road", "trunk", "motorway"]]],
+        filter: ["in", ["get", "kind"], majorRoadKinds],
         paint: {
           "line-color": "#f0a21a",
           "line-width": ["interpolate", ["linear"], ["zoom"], 8, 0.9, 15, 4],
@@ -591,7 +845,7 @@ function buildVectorStyle({ archiveUrl, mapName }) {
         source: "offline",
         "source-layer": "pois",
         minzoom: 12,
-        filter: ["in", ["get", "kind"], ["literal", ["hospital", "clinic", "doctors"]]],
+        filter: ["all", ["in", ["get", "kind"], healthKinds], hasVerifiedName],
         paint: {
           "circle-color": "#ff3b3b",
           "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 4, 15, 7],
@@ -605,7 +859,7 @@ function buildVectorStyle({ archiveUrl, mapName }) {
         source: "offline",
         "source-layer": "pois",
         minzoom: 13,
-        filter: ["in", ["get", "kind"], ["literal", ["school", "university", "police", "fire_station", "station", "bus_stop", "subway"]]],
+        filter: ["all", ["in", ["get", "kind"], referenceKinds], hasVerifiedName],
         paint: {
           "circle-color": "#24cfff",
           "circle-radius": ["interpolate", ["linear"], ["zoom"], 13, 2.2, 15, 4.8],
@@ -613,6 +867,133 @@ function buildVectorStyle({ archiveUrl, mapName }) {
           "circle-stroke-width": 1.2,
           "circle-opacity": 0.86
         }
+      },
+      {
+        id: "pois-parks",
+        type: "circle",
+        source: "offline",
+        "source-layer": "pois",
+        minzoom: 12,
+        filter: ["all", ["in", ["get", "kind"], parkKinds], hasVerifiedName],
+        paint: {
+          "circle-color": "#53e025",
+          "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 3, 16, 6],
+          "circle-stroke-color": "#071018",
+          "circle-stroke-width": 1.4
+        }
+      },
+      {
+        id: "poi-icons",
+        type: "symbol",
+        source: "offline",
+        "source-layer": "pois",
+        minzoom: 13,
+        filter: ["all", ["in", ["get", "kind"], ["literal", ["school", "park", "bus_stop", "station", "train_station", "subway"]]], hasVerifiedName],
+        layout: {
+          "icon-image": ["match", ["get", "kind"], "school", "school", "park", "park", "bus_stop", "bus_stop", "station", "train_station", "train_station", "train_station", "subway", "train_station", ""],
+          "icon-size": 0.7,
+          "icon-allow-overlap": false
+        }
+      },
+      {
+        id: "water-labels",
+        type: "symbol",
+        source: "offline",
+        "source-layer": "water",
+        minzoom: 9,
+        filter: hasVerifiedName,
+        layout: {
+          "symbol-placement": "line",
+          "text-field": verifiedName,
+          "text-font": ["Noto Sans Regular"],
+          "text-size": ["interpolate", ["linear"], ["zoom"], 9, 10, 15, 13],
+          "text-padding": 5
+        },
+        paint: { "text-color": "#79d8f3", "text-halo-color": "#071018", "text-halo-width": 1.4 }
+      },
+      {
+        id: "road-labels-major",
+        type: "symbol",
+        source: "offline",
+        "source-layer": "roads",
+        minzoom: 9,
+        filter: ["all", ["in", ["get", "kind"], majorRoadKinds], hasVerifiedName],
+        layout: {
+          "symbol-placement": "line",
+          "text-field": verifiedName,
+          "text-font": ["Noto Sans Medium"],
+          "text-size": ["interpolate", ["linear"], ["zoom"], 9, 10, 15, 14],
+          "text-max-angle": 38,
+          "text-padding": 5
+        },
+        paint: { "text-color": "#fff3d3", "text-halo-color": "#071018", "text-halo-width": 1.6 }
+      },
+      {
+        id: "road-labels-minor",
+        type: "symbol",
+        source: "offline",
+        "source-layer": "roads",
+        minzoom: 13,
+        filter: ["all", ["!", ["in", ["get", "kind"], majorRoadKinds]], ["!", ["in", ["get", "kind"], pathKinds]], hasVerifiedName],
+        layout: {
+          "symbol-placement": "line",
+          "text-field": verifiedName,
+          "text-font": ["Noto Sans Regular"],
+          "text-size": ["interpolate", ["linear"], ["zoom"], 13, 9, 16, 12],
+          "text-max-angle": 40,
+          "text-padding": 5
+        },
+        paint: { "text-color": "#d8e5ea", "text-halo-color": "#071018", "text-halo-width": 1.4 }
+      },
+      {
+        id: "road-labels-paths",
+        type: "symbol",
+        source: "offline",
+        "source-layer": "roads",
+        minzoom: 14,
+        filter: ["all", ["in", ["get", "kind"], pathKinds], hasVerifiedName],
+        layout: {
+          "symbol-placement": "line",
+          "text-field": verifiedName,
+          "text-font": ["Noto Sans Regular"],
+          "text-size": 10,
+          "text-padding": 2
+        },
+        paint: { "text-color": "#b9d7ad", "text-halo-color": "#071018", "text-halo-width": 1.3 }
+      },
+      {
+        id: "place-labels",
+        type: "symbol",
+        source: "offline",
+        "source-layer": "places",
+        minzoom: 5,
+        filter: hasVerifiedName,
+        layout: {
+          "text-field": verifiedName,
+          "text-font": ["Noto Sans Medium"],
+          "text-size": ["interpolate", ["linear"], ["zoom"], 5, 11, 13, 16],
+          "text-padding": 7,
+          "text-max-width": 10
+        },
+        paint: { "text-color": "#f1f5f7", "text-halo-color": "#071018", "text-halo-width": 1.8 }
+      },
+      {
+        id: "poi-labels",
+        type: "symbol",
+        source: "offline",
+        "source-layer": "pois",
+        minzoom: 13,
+        filter: ["all", ["in", ["get", "kind"], ["literal", ["hospital", "clinic", "doctors", "school", "university", "police", "fire_station", "station", "train_station", "bus_stop", "subway", "park", "playground", "garden"]]], hasVerifiedName],
+        layout: {
+          "text-field": verifiedName,
+          "text-font": ["Noto Sans Regular"],
+          "text-size": ["interpolate", ["linear"], ["zoom"], 13, 9, 16, 12],
+          "text-offset": [0, 1.25],
+          "text-anchor": "top",
+          "text-padding": 5,
+          "text-max-width": 12
+        },
+        paint: { "text-color": "#f0f5f7", "text-halo-color": "#071018", "text-halo-width": 1.5 }
       }
     ]
   };

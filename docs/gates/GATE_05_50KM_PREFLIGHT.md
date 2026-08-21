@@ -1,5 +1,9 @@
 # GATE 5 - Preflight cartografia Buenos Aires 50 km
 
+> Numeracion historica anterior al documento rector integrado. La capacidad se
+> conserva como evidencia de cartografia del GATE 3 integrado. El GATE 5 vigente
+> es `GATE_05_COMPASS_ORIENTATION.md`.
+
 ## Estado: COMPLETADO / CONTINUA EN GATE 6
 
 La autorizacion explicita fue recibida. La generacion e integracion verificadas se documentan en `GATE_06_50KM_INTEGRATION.md`.

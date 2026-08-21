@@ -1,4 +1,4 @@
-const CACHE = "trilynk-gate-02-responsive-shell-v4";
+const CACHE = "trilynk-gate-09-4-stability-checkpoint-v1";
 const SHELL = [
   "/command",
   "/command/index.html",
@@ -12,9 +12,20 @@ const SHELL = [
   "/command/icons/trilynk-192.png",
   "/command/icons/trilynk-512.png",
   "/command/offline-map.js",
+  "/command/cartography-domain.js",
   "/command/compass-math.js",
+  "/command/compass-domain.js",
+  "/command/pnt-domain.js",
   "/command/plan-editing.js",
-  "/vendor/maplibre/maplibre-gl.css"
+  "/vendor/maplibre/maplibre-gl.css",
+  "/vendor/maplibre/maplibre-gl.mjs",
+  "/vendor/pmtiles/pmtiles.js",
+  "/maps/assets/fonts/Noto%20Sans%20Regular/0-255.pbf",
+  "/maps/assets/fonts/Noto%20Sans%20Regular/256-511.pbf",
+  "/maps/assets/fonts/Noto%20Sans%20Medium/0-255.pbf",
+  "/maps/assets/fonts/Noto%20Sans%20Medium/256-511.pbf",
+  "/maps/assets/sprites/trilynk-dark.json",
+  "/maps/assets/sprites/trilynk-dark.png"
 ];
 
 self.addEventListener("install", (event) => event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting())));
@@ -27,6 +38,6 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(fetch(request).then((response) => { const copy = response.clone(); caches.open(CACHE).then((cache) => cache.put("/command", copy)); return response; }).catch(() => caches.match("/command")));
     return;
   }
-  if (!url.pathname.startsWith("/command/") && !url.pathname.startsWith("/vendor/")) return;
+  if (!url.pathname.startsWith("/command/") && !url.pathname.startsWith("/vendor/") && !url.pathname.startsWith("/maps/assets/")) return;
   event.respondWith(caches.match(request).then((cached) => cached || fetch(request).then((response) => { if (response.ok && response.status === 200) { const copy = response.clone(); caches.open(CACHE).then((cache) => cache.put(request, copy)); } return response; })));
 });

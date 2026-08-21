@@ -6,9 +6,61 @@ import {
   endSession,
   MEDIA_KIND,
   MEDIA_SESSION_STATUS,
+  buildVideoSourceStatus,
+  defaultVideoSources,
   validateMediaRequest,
   VIDEO_TRANSPORT_POLICY
 } from "../src/media-policy.js";
+
+test("keeps the injected demo source explicitly non operational", () => {
+  const [source] = defaultVideoSources();
+  assert.equal(source.state, "DEMO");
+  assert.equal(source.origin, "TRILYNK_TEST_FIXTURE");
+  assert.equal(source.mapEligible, false);
+  assert.equal(source.bitrateKbps, null);
+  assert.equal(source.latencyMs, null);
+  assert.equal(source.localRecording, "OFF");
+});
+
+test("exposes metrics only for a current real verified camera", () => {
+  const now = Date.parse("2026-08-21T12:00:10.000Z");
+  const source = buildVideoSourceStatus({
+    id: "camera-1",
+    identity: "Camara autorizada 1",
+    sourceType: "REAL",
+    origin: "AUTHORIZED_ADAPTER",
+    protocol: "WEBRTC",
+    transport: "HALOW_IP",
+    connected: true,
+    observedAt: "2026-08-21T12:00:05.000Z",
+    cameraEntityId: "entity-camera-1",
+    encrypted: true,
+    resolution: "1280x720",
+    bitrateKbps: 1800,
+    latencyMs: 55,
+    packetLossPercent: 0.4
+  }, { now });
+  assert.equal(source.state, "REAL");
+  assert.equal(source.mapEligible, true);
+  assert.equal(source.encrypted, true);
+  assert.equal(source.bitrateKbps, 1800);
+});
+
+test("degrades real video from stale to lost by evidence age", () => {
+  const input = {
+    id: "camera-1",
+    sourceType: "REAL",
+    connected: true,
+    observedAt: "2026-08-21T12:00:00.000Z",
+    bitrateKbps: 1800
+  };
+  const stale = buildVideoSourceStatus(input, { now: Date.parse("2026-08-21T12:00:20.000Z") });
+  const lost = buildVideoSourceStatus(input, { now: Date.parse("2026-08-21T12:01:01.000Z") });
+  assert.equal(stale.state, "STALE");
+  assert.equal(lost.state, "LOST");
+  assert.equal(stale.bitrateKbps, null);
+  assert.equal(lost.mapEligible, false);
+});
 
 test("rejects media over LoRa", () => {
   const result = validateMediaRequest({

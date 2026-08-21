@@ -6,8 +6,16 @@ const MUTATIONS = [
   /^\/v1\/deployment-drill\/steps\/[^/]+$/,
   /^\/v1\/location\/(?:records|audit)$/,
   /^\/v1\/compass\/audit$/,
+  /^\/v1\/pnt\/audit$/,
+  /^\/v1\/communications\/evaluate$/,
   /^\/v1\/chat\/messages$/,
+  /^\/v1\/chat\/conversations$/,
+  /^\/v1\/chat\/messages\/[^/]+\/receipts$/,
+  /^\/v1\/chat\/attachments$/,
+  /^\/v1\/chat\/attachments\/[^/]+\/chunks\/\d+$/,
+  /^\/v1\/chat\/attachments\/[^/]+\/(?:complete|cancel)$/,
   /^\/v1\/mission\/records$/,
+  /^\/v1\/mission\/entities$/,
   /^\/v1\/mission\/plan(?:\/(?:validate|publish-cot))?$/,
   /^\/v1\/sync\/(?:run|outbox\/[^/]+\/retry|conflicts\/[^/]+\/resolve)$/
 ];

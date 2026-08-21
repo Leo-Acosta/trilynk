@@ -5,6 +5,7 @@ export const AIR_MODE = Object.freeze({
 export const AIR_COMMAND = Object.freeze({
   REQUEST_STATUS: "REQUEST_STATUS",
   SET_SIMULATED_POSITION: "SET_SIMULATED_POSITION",
+  SET_SIMULATED_LINK: "SET_SIMULATED_LINK",
   RETURN_TO_HOME_SIMULATED: "RETURN_TO_HOME_SIMULATED"
 });
 
@@ -70,6 +71,9 @@ export function validateAirCommand(command, geofence) {
     if (!isInsideGeofence(command.point, geofence)) {
       return { ok: false, reason: "outside_geofence" };
     }
+  }
+  if (command.type === AIR_COMMAND.SET_SIMULATED_LINK && typeof command.connected !== "boolean") {
+    return { ok: false, reason: "invalid_simulated_link_state" };
   }
   return { ok: true };
 }

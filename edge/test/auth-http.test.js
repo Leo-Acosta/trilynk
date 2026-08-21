@@ -449,6 +449,45 @@ test("operator can persist browser GPS records with audit", async (t) => {
   await close();
 });
 
+test("operator GPS state transitions preserve provenance and quality in audit", async (t) => {
+  const securityAudit = new SecurityAuditLog();
+  const { baseUrl, close } = await startAuthServer(t, {}, { securityAudit });
+  const operator = await loginAs(baseUrl, "operator", "operator-pass");
+  const response = await fetch(`${baseUrl}/v1/location/audit`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-csrf-token": operator.csrfToken,
+      cookie: operator.cookie
+    },
+    body: JSON.stringify({
+      event: "gps_coverage_exited",
+      mode: "TRACKING",
+      previousMode: "DEGRADED",
+      source: "browser-gps",
+      permission: "GRANTED",
+      observedAt: "2026-08-16T16:00:00.000Z",
+      ageMs: 2300,
+      lat: -34.72164,
+      lon: -58.41701,
+      accuracy: 11.5,
+      quality: "ALTA",
+      confidence: "ALTA",
+      coverage: "FUERA",
+      distanceKm: 3.12
+    })
+  });
+  const entry = securityAudit.query({ event: "gps_coverage_exited", limit: 1 })[0];
+  assert.equal(response.status, 202);
+  assert.equal(entry.source, "browser-gps");
+  assert.equal(entry.observedAt, "2026-08-16T16:00:00.000Z");
+  assert.equal(entry.quality, "ALTA");
+  assert.equal(entry.confidence, "ALTA");
+  assert.equal(entry.coverage, "FUERA");
+  assert.equal(entry.distanceKm, 3.12);
+  await close();
+});
+
 test("supervisor prepares an offline map zone with CSRF and audit trail", async (t) => {
   const mapsDir = await fs.mkdtemp(path.join(os.tmpdir(), "trilynk-map-prepare-"));
   const securityAudit = new SecurityAuditLog();
@@ -497,6 +536,54 @@ test("supervisor prepares an offline map zone with CSRF and audit trail", async 
   assert.equal(statusBody.offlineReady, false);
   assert.match(statusBody.warnings.join(" "), /ZONA OFFLINE PREPARADA/);
   assert.equal(securityAudit.query({ event: "offline_map_zone_prepared", limit: 10 }).length, 1);
+  await close();
+});
+
+test("operator reads the Edge time reference and audits PNT transitions with provenance", async (t) => {
+  const securityAudit = new SecurityAuditLog();
+  const { baseUrl, close } = await startAuthServer(t, {}, { securityAudit });
+  const operator = await loginAs(baseUrl, "operator", "operator-pass");
+  const status = await fetch(`${baseUrl}/v1/pnt/status`, {
+    headers: { cookie: operator.cookie }
+  });
+  const statusBody = await status.json();
+  const audit = await fetch(`${baseUrl}/v1/pnt/audit`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-csrf-token": operator.csrfToken,
+      cookie: operator.cookie
+    },
+    body: JSON.stringify({
+      policyVersion: "pnt-confidence-v1",
+      status: "degraded",
+      score: 61,
+      confidence: "MEDIA",
+      validationState: "REAL_UNVERIFIED",
+      assessedAt: "2026-08-20T18:00:00.000Z",
+      positionSource: "browser-gps",
+      navigationSource: "deviceorientationabsolute",
+      timeSource: "edge-local-clock",
+      positionAgeMs: 800,
+      navigationAgeMs: 300,
+      timeAgeMs: 100,
+      horizontalUncertaintyMeters: 34,
+      headingUncertaintyDegrees: 12,
+      timeUncertaintyMs: 20,
+      reasons: ["position_accuracy_34m"]
+    })
+  });
+  const entry = securityAudit.query({ event: "pnt_confidence_transition", limit: 1 })[0];
+
+  assert.equal(status.status, 200);
+  assert.equal(statusBody.policyVersion, "pnt-confidence-v1");
+  assert.equal(statusBody.timeSource, "edge-local-clock");
+  assert.equal(statusBody.validationState, "REAL_UNVERIFIED");
+  assert.equal(audit.status, 202);
+  assert.equal(entry.score, 61);
+  assert.equal(entry.positionSource, "browser-gps");
+  assert.equal(entry.horizontalUncertaintyMeters, 34);
+  assert.deepEqual(entry.reasons, ["position_accuracy_34m"]);
   await close();
 });
 

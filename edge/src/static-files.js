@@ -8,7 +8,8 @@ const contentTypes = new Map([
   [".mjs", "text/javascript; charset=utf-8"],
   [".json", "application/json; charset=utf-8"],
   [".webmanifest", "application/manifest+json; charset=utf-8"],
-  [".png", "image/png"]
+  [".png", "image/png"],
+  [".pbf", "application/x-protobuf"]
 ]);
 
 export async function tryServeStatic({ reqPath, rootDir, res, extraHeaders = {} }) {

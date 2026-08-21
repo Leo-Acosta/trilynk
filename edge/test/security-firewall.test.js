@@ -100,6 +100,19 @@ test("isolates asset traffic from API read limits", () => {
   assert.equal(firewall.inspect(req, apiUrl).reason, "rate_limited");
 });
 
+test("isolates authenticated attachment chunks from the general mutation quota", () => {
+  const firewall = new LocalFirewall({ maxRequestsPerMinute: 1, maxAttachmentChunksPerMinute: 2 });
+  const chunkUrl = new URL("http://127.0.0.1/v1/chat/attachments/att-0123456789abcdef01234567/chunks/0");
+  const messageUrl = new URL("http://127.0.0.1/v1/chat/messages");
+  const req = fakeLocalRequest("POST");
+
+  assert.equal(firewall.inspect(req, chunkUrl).ok, true);
+  assert.equal(firewall.inspect(req, chunkUrl).ok, true);
+  assert.equal(firewall.inspect(req, chunkUrl).reason, "rate_limited");
+  assert.equal(firewall.inspect(req, messageUrl).ok, true);
+  assert.equal(firewall.inspect(req, messageUrl).reason, "rate_limited");
+});
+
 async function startTestServer(t, overrides = {}) {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "trilynk-security-"));
   const store = new JsonlStore(dataDir);

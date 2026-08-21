@@ -2,13 +2,14 @@ import http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { createDeliveryReceipt, createOutboxEntry, createStoredEvent } from "./domain.js";
 import { canSendOverLora, decodeLoraMessage, encodeLoraMessage } from "./lora-codec.js";
-import { activateSession, createMediaSession, endSession, VIDEO_TRANSPORT_POLICY } from "./media-policy.js";
+import { activateSession, createMediaSession, defaultVideoSources, endSession, VIDEO_TRANSPORT_POLICY } from "./media-policy.js";
 import { InMemoryMediaSessionStore } from "./media-store.js";
 import { AirSimulator } from "./air-simulator.js";
 import { tryServeStatic } from "./static-files.js";
-import { InMemoryChatStore } from "./chat-store.js";
+import { InMemoryMessagingStore } from "./messaging-store.js";
 import { InMemoryMissionStore } from "./mission-store.js";
 import { MissionConfigStore } from "./mission-config-store.js";
 import { MissionPlanStore, planToCot } from "./mission-plan-store.js";
@@ -30,6 +31,21 @@ import {
 } from "./release-readiness.js";
 import { DeploymentDrillStore } from "./deployment-drill-store.js";
 import { activateMapPackage, readMapSelection, validateServerMapCatalog } from "./map-catalog-store.js";
+import { communicationsDecisionKey, evaluateCommunicationsArchitecture } from "./communications-domain.js";
+import {
+  createMessageIdempotencyKey,
+  createMessageOutboxEnvelope,
+  messageOutboxId,
+  planMessageDelivery
+} from "./messaging-domain.js";
+import { SecureAttachmentStore } from "./attachment-store.js";
+import { createAttachmentOutboxEnvelope, planAttachmentDelivery } from "./attachment-domain.js";
+import { OperationalEntityStore } from "./operational-entity-store.js";
+import { ENTITY_CONTRACT_VERSION, ENTITY_STATES, ENTITY_TYPES, planEntitiesFromMissionPlan } from "./operational-entity-domain.js";
+
+const EDGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const EDGE_NODE_MODULES = path.join(EDGE_ROOT, "node_modules");
+const ATTACHMENT_CHUNK_BODY_BYTES = 300 * 1024;
 
 const DEFAULT_OPERATION_EXPORT_RETENTION = {
   maxPackages: 12,
@@ -43,7 +59,9 @@ export function createApp({
   maxBodyBytes = 32 * 1024,
   mediaStore = new InMemoryMediaSessionStore(),
   airSimulator = new AirSimulator(),
-  chatStore = new InMemoryChatStore(),
+  chatStore = new InMemoryMessagingStore(),
+  attachmentStore = new SecureAttachmentStore({ rootDir: path.join(process.cwd(), "data", "operations", "attachments") }),
+  operationalEntityStore = new OperationalEntityStore(),
   missionStore = new InMemoryMissionStore(),
   missionConfigStore = new MissionConfigStore(),
   missionPlanStore = new MissionPlanStore(),
@@ -62,9 +80,11 @@ export function createApp({
   releaseReadinessStore = new ReleaseReadinessStore(),
   recoveryDir = `${process.cwd()}/data/recovery`,
   releaseSignatureConfigured = false,
-  deploymentDrillStore = new DeploymentDrillStore()
+  deploymentDrillStore = new DeploymentDrillStore(),
+  backhaulConfigured = false
 }) {
   const offlineSync = syncService ?? new OfflineSyncService({ store, transport: syncTransport });
+  const communicationsRuntime = { latest: null, lastAuditKey: null };
   return http.createServer(async (req, res) => {
     try {
       await route({
@@ -76,6 +96,8 @@ export function createApp({
         mediaStore,
         airSimulator,
         chatStore,
+        attachmentStore,
+        operationalEntityStore,
         missionStore,
         missionConfigStore,
         missionPlanStore,
@@ -93,7 +115,9 @@ export function createApp({
         releaseReadinessStore,
         recoveryDir,
         releaseSignatureConfigured,
-        deploymentDrillStore
+        deploymentDrillStore,
+        backhaulConfigured,
+        communicationsRuntime
       });
     } catch (error) {
       sendJson(res, 500, { error: "internal_error", detail: error.message });
@@ -110,6 +134,8 @@ async function route({
   mediaStore,
   airSimulator,
   chatStore,
+  attachmentStore,
+  operationalEntityStore,
   missionStore,
   missionConfigStore,
   missionPlanStore,
@@ -127,7 +153,9 @@ async function route({
   releaseReadinessStore,
   recoveryDir,
   releaseSignatureConfigured,
-  deploymentDrillStore
+  deploymentDrillStore,
+  backhaulConfigured,
+  communicationsRuntime
 }) {
   const retentionPolicy = normalizeRetentionPolicy(operationExportRetention);
   const url = new URL(req.url ?? "/", "http://localhost");
@@ -143,6 +171,18 @@ async function route({
     if (await tryServeStatic({
       reqPath: url.pathname,
       rootDir: `${publicDir}/command`,
+      res,
+      extraHeaders: securityHeaders()
+    })) {
+      return;
+    }
+  }
+
+  if (req.method === "GET" && publicDir && url.pathname.startsWith("/maps/assets/")) {
+    const assetPath = decodeURIComponent(url.pathname.slice("/maps/assets/".length));
+    if (await tryServeStatic({
+      reqPath: `/command/${assetPath}`,
+      rootDir: `${publicDir}/maps/assets`,
       res,
       extraHeaders: securityHeaders()
     })) {
@@ -611,6 +651,19 @@ async function route({
     return;
   }
 
+  if (req.method === "GET" && url.pathname === "/v1/pnt/status") {
+    const permission = requirePermission(authService, auth.session, "mission:view");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    sendJson(res, 200, {
+      policyVersion: "pnt-confidence-v1",
+      observedAt: new Date().toISOString(),
+      timeSource: "edge-local-clock",
+      validationState: "REAL_UNVERIFIED",
+      monotonicUptimeMs: Math.round(process.uptime() * 1_000)
+    });
+    return;
+  }
+
   if (req.method === "GET" && url.pathname === "/v1/security/operators") {
     const permission = requirePermission(authService, auth.session, "operators:admin");
     if (!permission.ok) return sendJson(res, permission.statusCode, permission);
@@ -667,6 +720,7 @@ async function route({
       missionPlan: missionPlanStore.get(),
       chat: chatStore.list({}),
       mission: missionStore.list({}),
+      operationalEntities: operationalEntityStore.snapshot({ missionId: missionConfigStore.get().identity?.code }).entities,
       media: mediaStore.list(),
       air: {
         status: airSimulator.status(),
@@ -690,6 +744,7 @@ async function route({
       missionPlan: missionPlanStore.get(),
       chat: chatStore.list({}),
       missionRecords: missionStore.list({}),
+      operationalEntities: operationalEntityStore.snapshot({ missionId: missionConfigStore.get().identity?.code }).entities,
       media: mediaStore.list(),
       air: airSimulator.snapshot(),
       events: await store.listEvents(),
@@ -922,6 +977,46 @@ async function route({
     return;
   }
 
+  if (req.method === "GET" && url.pathname === "/v1/communications/status") {
+    const permission = requirePermission(authService, auth.session, "mission:view");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const assessment = evaluateCommunicationsArchitecture({
+      ...currentCommunicationsInputs({ backhaulConfigured }),
+      pnt: communicationsRuntime.latest?.pnt
+    });
+    communicationsRuntime.latest = assessment;
+    sendJson(res, 200, assessment);
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/communications/evaluate") {
+    const permission = requirePermission(authService, auth.session, "mission:view");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const body = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
+    const assessment = evaluateCommunicationsArchitecture({
+      ...currentCommunicationsInputs({ backhaulConfigured }),
+      pnt: body.pnt
+    });
+    const auditKey = communicationsDecisionKey(assessment);
+    if (auditKey !== communicationsRuntime.lastAuditKey) {
+      communicationsRuntime.lastAuditKey = auditKey;
+      securityAudit.record({
+        event: "communications_route_transition",
+        actor: auth.session.username,
+        policyVersion: assessment.policyVersion,
+        status: assessment.status,
+        pntStatus: assessment.pnt.status,
+        routeSummary: Object.fromEntries(Object.entries(assessment.routes).map(([payload, decision]) => [
+          payload,
+          `${decision.status}:${decision.primary ?? "NONE"}`
+        ]))
+      });
+    }
+    communicationsRuntime.latest = assessment;
+    sendJson(res, 200, assessment);
+    return;
+  }
+
   if (req.method === "GET" && url.pathname === "/v1/lora/status") {
     sendJson(res, 200, {
       transportId: "lora-simulated",
@@ -945,6 +1040,7 @@ async function route({
   }
 
   if (req.method === "GET" && url.pathname === "/v1/media/status") {
+    const sources = defaultVideoSources();
     sendJson(res, 200, {
       pttAudio: "SIGNALING_ONLY",
       videoCall: "SIGNALING_ONLY",
@@ -952,8 +1048,209 @@ async function route({
       allowedTransports: VIDEO_TRANSPORT_POLICY.allowedMediaTransports,
       disallowedTransports: VIDEO_TRANSPORT_POLICY.disallowedMediaTransports,
       mediaPlaneActive: VIDEO_TRANSPORT_POLICY.mediaPlaneActive,
-      videoTransportPolicy: VIDEO_TRANSPORT_POLICY
+      videoTransportPolicy: VIDEO_TRANSPORT_POLICY,
+      sourceContractVersion: "video-source-v1",
+      sources,
+      operationalSource: sources.find((source) => source.state === "REAL" && source.mapEligible) ?? null,
+      recordingState: "OFF",
+      encryptionState: "NOT_APPLICABLE_WITHOUT_REAL_SOURCE"
     });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/media/health-check") {
+    const permission = requirePermission(authService, auth.session, "media:signal");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const sources = defaultVideoSources();
+    const entry = securityAudit.record({
+      event: "video_link_rechecked",
+      actor: auth.session?.username ?? "local",
+      sourceState: sources[0]?.state ?? "OFFLINE",
+      operationalSource: false,
+      mediaPlaneActive: false,
+      loraMediaAllowed: false
+    });
+    sendJson(res, 200, {
+      ok: true,
+      sourceContractVersion: "video-source-v1",
+      sources,
+      operationalSource: null,
+      auditHash: entry.hash
+    });
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/v1/chat/conversations") {
+    const member = authRequired ? auth.session?.username : url.searchParams.get("member");
+    const conversations = typeof chatStore.listConversations === "function"
+      ? chatStore.listConversations({ member })
+      : [{ id: "mission", type: "ROOM", label: "Mision general", members: [], status: "ACTIVE", messageCount: chatStore.list({}).length }];
+    sendJson(res, 200, { conversations });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/chat/conversations") {
+    const permission = requirePermission(authService, auth.session, "chat:send");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    if (securityControl.status().missionMode === "LOCKED_DOWN") return sendJson(res, 423, { error: "mission_locked_down" });
+    if (typeof chatStore.createConversation !== "function") return sendJson(res, 501, { error: "conversation_store_not_available" });
+    try {
+      const request = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
+      const actor = auth.session?.username ?? request.createdBy ?? "operator-1";
+      const members = Array.isArray(request.members) ? request.members : [];
+      const type = String(request.type ?? "ROOM").toUpperCase();
+      if ((type !== "ROOM" || members.length > 0) && !members.includes(actor)) members.push(actor);
+      const conversation = chatStore.createConversation({ ...request, type, members, createdBy: actor });
+      securityAudit.record({ event: "chat_conversation_created", actor, conversationId: conversation.id, conversationType: conversation.type, memberCount: conversation.members.length });
+      sendJson(res, 201, { ok: true, conversation });
+    } catch (error) {
+      sendJson(res, 422, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/v1/chat/attachments") {
+    const permission = requirePermission(authService, auth.session, "chat:send");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const actor = auth.session?.username ?? "local-test";
+    const requestedConversation = url.searchParams.get("conversationId");
+    const attachments = (await attachmentStore.list({ conversationId: requestedConversation }))
+      .filter((attachment) => canAccessConversation(chatStore, attachment.conversationId, actor));
+    sendJson(res, 200, { attachments });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/chat/attachments") {
+    const permission = requirePermission(authService, auth.session, "chat:send");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    if (securityControl.status().missionMode === "LOCKED_DOWN") return sendJson(res, 423, { error: "mission_locked_down" });
+    try {
+      const request = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
+      const actor = auth.session?.username ?? request.sender ?? "operator-1";
+      const conversationId = request.conversationId ?? "mission";
+      if (!canAccessConversation(chatStore, conversationId, actor)) return sendJson(res, 403, { error: "conversation_membership_required" });
+      const communications = communicationsRuntime.latest ?? evaluateCommunicationsArchitecture(currentCommunicationsInputs({ backhaulConfigured }));
+      const route = planAttachmentDelivery({ communications, requestedTransport: request.requestedTransport });
+      if (!route.ok) return sendJson(res, 409, route);
+      const result = await attachmentStore.create({ ...request, conversationId, sender: actor, delivery: route.delivery });
+      securityAudit.record({
+        event: result.duplicate ? "attachment_upload_resume_requested" : "attachment_upload_initialized",
+        actor,
+        attachmentId: result.attachment.id,
+        conversationId,
+        mimeType: result.attachment.mimeType,
+        sizeBytes: result.attachment.sizeBytes,
+        route: route.delivery.primary,
+        routeStatus: route.delivery.routeStatus
+      });
+      sendJson(res, result.duplicate ? 200 : 201, { ok: true, duplicate: result.duplicate, attachment: result.attachment });
+    } catch (error) {
+      sendJson(res, 422, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  const attachmentChunkMatch = url.pathname.match(/^\/v1\/chat\/attachments\/([^/]+)\/chunks\/(\d+)$/);
+  if (req.method === "POST" && attachmentChunkMatch) {
+    const permission = requirePermission(authService, auth.session, "chat:send");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    try {
+      const attachment = await attachmentStore.get(decodeURIComponent(attachmentChunkMatch[1]));
+      const actor = auth.session?.username ?? "local-test";
+      if (!attachment) return sendJson(res, 404, { error: "attachment_not_found" });
+      if (!canAccessConversation(chatStore, attachment.conversationId, actor)) return sendJson(res, 403, { error: "conversation_membership_required" });
+      const request = JSON.parse(await readBody(req, ATTACHMENT_CHUNK_BODY_BYTES) || "{}");
+      const result = await attachmentStore.writeChunk(attachment.id, attachmentChunkMatch[2], request);
+      sendJson(res, result.duplicate ? 200 : 202, { ok: true, ...result });
+    } catch (error) {
+      sendJson(res, 422, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  const attachmentCompleteMatch = url.pathname.match(/^\/v1\/chat\/attachments\/([^/]+)\/complete$/);
+  if (req.method === "POST" && attachmentCompleteMatch) {
+    const permission = requirePermission(authService, auth.session, "chat:send");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    try {
+      const id = decodeURIComponent(attachmentCompleteMatch[1]);
+      const pending = await attachmentStore.get(id);
+      const actor = auth.session?.username ?? "local-test";
+      if (!pending) return sendJson(res, 404, { error: "attachment_not_found" });
+      if (!canAccessConversation(chatStore, pending.conversationId, actor)) return sendJson(res, 403, { error: "conversation_membership_required" });
+      const completed = await attachmentStore.complete(id);
+      let attachment = completed.attachment;
+      let message = attachment.messageId ? chatStore.list({ conversationId: attachment.conversationId }).find((item) => item.id === attachment.messageId) : null;
+      if (!message) {
+        const messageResult = chatStore.addWithResult({
+          sender: actor,
+          conversationId: attachment.conversationId,
+          text: attachment.caption || `Archivo: ${attachment.fileName}`,
+          kind: "FILE",
+          priority: "P3_FILE",
+          transport: attachment.delivery?.primary,
+          idempotencyKey: `file-message-${attachment.id}`,
+          delivery: attachment.delivery,
+          attachment: attachmentReference(attachment)
+        });
+        message = messageResult.message;
+        attachment = await attachmentStore.linkMessage(attachment.id, message.id);
+        const envelope = createAttachmentOutboxEnvelope(attachment);
+        await store.appendEvent(envelope.event, envelope.outboxEntry);
+      }
+      securityAudit.record({
+        event: completed.duplicate ? "attachment_completion_replayed" : "attachment_verified_and_queued",
+        actor,
+        attachmentId: attachment.id,
+        conversationId: attachment.conversationId,
+        sizeBytes: attachment.sizeBytes,
+        sha256: attachment.sha256,
+        outboxState: "PENDING_FILE"
+      });
+      sendJson(res, completed.duplicate ? 200 : 202, { ok: true, duplicate: completed.duplicate, attachment, message });
+    } catch (error) {
+      securityAudit.record({ event: "attachment_verification_failed", actor: auth.session?.username ?? "local-test", reason: error.message });
+      sendJson(res, 422, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  const attachmentCancelMatch = url.pathname.match(/^\/v1\/chat\/attachments\/([^/]+)\/cancel$/);
+  if (req.method === "POST" && attachmentCancelMatch) {
+    const permission = requirePermission(authService, auth.session, "chat:send");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    try {
+      const id = decodeURIComponent(attachmentCancelMatch[1]);
+      const attachment = await attachmentStore.get(id);
+      const actor = auth.session?.username ?? "local-test";
+      if (!attachment) return sendJson(res, 404, { error: "attachment_not_found" });
+      if (!canAccessConversation(chatStore, attachment.conversationId, actor)) return sendJson(res, 403, { error: "conversation_membership_required" });
+      const result = await attachmentStore.cancel(id);
+      securityAudit.record({ event: "attachment_upload_cancelled", actor, attachmentId: id, conversationId: attachment.conversationId });
+      sendJson(res, 200, { ok: true, ...result });
+    } catch (error) {
+      sendJson(res, 422, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  const attachmentContentMatch = url.pathname.match(/^\/v1\/chat\/attachments\/([^/]+)\/content$/);
+  if (req.method === "GET" && attachmentContentMatch) {
+    const permission = requirePermission(authService, auth.session, "chat:send");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    try {
+      const attachment = await attachmentStore.get(decodeURIComponent(attachmentContentMatch[1]));
+      const actor = auth.session?.username ?? "local-test";
+      if (!attachment || attachment.status !== "COMPLETE") return sendJson(res, 404, { error: "attachment_not_available" });
+      if (!canAccessConversation(chatStore, attachment.conversationId, actor)) return sendJson(res, 403, { error: "conversation_membership_required" });
+      securityAudit.record({ event: "attachment_download_requested", actor, attachmentId: attachment.id, conversationId: attachment.conversationId });
+      await sendFile(res, attachmentStore.contentFile(attachment.id), {
+        contentType: attachment.mimeType,
+        disposition: `attachment; filename="${attachment.fileName.replace(/["\\]/g, "_")}"`
+      });
+    } catch (error) {
+      sendJson(res, 422, { ok: false, error: error.message });
+    }
     return;
   }
 
@@ -961,7 +1258,9 @@ async function route({
     sendJson(res, 200, {
       messages: chatStore.list({
         channel: url.searchParams.get("channel"),
-        kind: url.searchParams.get("kind")
+        conversationId: url.searchParams.get("conversationId"),
+        kind: url.searchParams.get("kind"),
+        member: authRequired ? auth.session?.username : null
       })
     });
     return;
@@ -975,14 +1274,76 @@ async function route({
     }
     const body = await readBody(req, maxBodyBytes);
     const messageRequest = JSON.parse(body);
-    let message;
+    let result;
     try {
-      message = chatStore.add(messageRequest);
+      if (["AUDIO_SIGNAL", "VIDEO_SIGNAL"].includes(messageRequest.kind) && messageRequest.transport === "LORA") {
+        throw new Error("audio and video cannot use lora");
+      }
+      const communications = communicationsRuntime.latest ?? evaluateCommunicationsArchitecture(currentCommunicationsInputs({ backhaulConfigured }));
+      const deliveryPlan = planMessageDelivery({
+        text: messageRequest.text,
+        kind: messageRequest.kind,
+        communications,
+        allowBriefFallback: messageRequest.allowBriefFallback === true
+      });
+      if (!deliveryPlan.ok) return sendJson(res, 409, { accepted: false, ...deliveryPlan });
+      const actor = authRequired ? auth.session.username : messageRequest.sender;
+      const idempotencyKey = createMessageIdempotencyKey({
+        actor,
+        conversationId: messageRequest.conversationId ?? messageRequest.channel,
+        clientNonce: req.headers["x-idempotency-key"] ?? messageRequest.idempotencyKey
+      });
+      deliveryPlan.delivery.outboxId = messageOutboxId(idempotencyKey);
+      if (typeof chatStore.addWithResult === "function") {
+        result = chatStore.addWithResult({ ...messageRequest, sender: actor, idempotencyKey, delivery: deliveryPlan.delivery });
+      } else {
+        const legacy = chatStore.add({ ...messageRequest, sender: actor });
+        result = {
+          message: {
+            ...legacy,
+            idempotencyKey,
+            conversationId: legacy.channel ?? "mission",
+            delivery: deliveryPlan.delivery,
+            receipts: []
+          },
+          duplicate: false
+        };
+      }
+      if (!result.duplicate) {
+        const envelope = createMessageOutboxEnvelope(result.message);
+        await store.appendEvent(envelope.event, envelope.outboxEntry);
+      }
+      securityAudit.record({
+        event: result.duplicate ? "chat_message_duplicate_suppressed" : "chat_message_queued",
+        actor: actor ?? "anonymous-local",
+        conversationId: result.message.conversationId ?? result.message.channel,
+        messageId: result.message.id,
+        route: result.message.delivery?.primary,
+        routeStatus: result.message.delivery?.routeStatus,
+        degraded: result.message.delivery?.degraded === true
+      });
     } catch (error) {
       sendJson(res, 422, { accepted: false, error: error.message });
       return;
     }
-    sendJson(res, 202, { message });
+    sendJson(res, result.duplicate ? 200 : 202, { accepted: true, duplicate: result.duplicate, message: result.message });
+    return;
+  }
+
+  const receiptMatch = url.pathname.match(/^\/v1\/chat\/messages\/([^/]+)\/receipts$/);
+  if (req.method === "POST" && receiptMatch) {
+    const permission = requirePermission(authService, auth.session, "chat:send");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    if (typeof chatStore.addReceipt !== "function") return sendJson(res, 501, { error: "receipt_store_not_available" });
+    try {
+      const request = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
+      const actor = auth.session?.username ?? request.actor ?? "operator-1";
+      const result = chatStore.addReceipt(decodeURIComponent(receiptMatch[1]), { actor, state: request.state });
+      securityAudit.record({ event: result.duplicate ? "chat_receipt_duplicate_suppressed" : "chat_receipt_recorded", actor, messageId: receiptMatch[1], receiptState: result.receipt.state });
+      sendJson(res, result.duplicate ? 200 : 201, { ok: true, ...result });
+    } catch (error) {
+      sendJson(res, 422, { ok: false, error: error.message });
+    }
     return;
   }
 
@@ -992,6 +1353,79 @@ async function route({
         type: url.searchParams.get("type")
       })
     });
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/v1/mission/entities") {
+    const permission = requirePermission(authService, auth.session, "mission:view");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const missionId = String(url.searchParams.get("missionId") ?? missionConfigStore.get().identity?.code ?? "TRILYNK").slice(0, 80);
+    const types = String(url.searchParams.get("types") ?? "").split(",").map((value) => value.trim().toUpperCase()).filter((value) => ENTITY_TYPES.includes(value));
+    const snapshot = operationalEntityStore.snapshot({ missionId, types });
+    for (const transition of snapshot.transitions) {
+      securityAudit.record({
+        event: "operational_entity_state_changed",
+        actor: "system:entity-clock",
+        ...transition
+      });
+    }
+    const planEntities = url.searchParams.get("includePlan") === "true"
+      ? planEntitiesFromMissionPlan(missionPlanStore.get(), missionId)
+      : [];
+    sendJson(res, 200, {
+      contractVersion: ENTITY_CONTRACT_VERSION,
+      generatedAt: new Date().toISOString(),
+      missionId,
+      thresholds: { liveMs: 30_000, staleMs: 120_000 },
+      states: ENTITY_STATES,
+      layers: ENTITY_TYPES,
+      entities: [...snapshot.entities, ...planEntities]
+    });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/mission/entities") {
+    const permission = requirePermission(authService, auth.session, "mission:write");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    try {
+      const request = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
+      const missionId = String(request.missionId ?? missionConfigStore.get().identity?.code ?? "TRILYNK").slice(0, 80);
+      if (securityControl.status().missionMode === "LOCKED_DOWN" && !(request.type === "OPERATOR" && request.source === "GPS")) {
+        return sendJson(res, 423, { ok: false, error: "mission_locked_down" });
+      }
+      if (String(request.source).toUpperCase() === "COT" && !(
+        backhaulConfigured &&
+        ["supervisor", "admin"].includes(auth.session.role) &&
+        request.evidence?.gatewayVerified === true &&
+        request.evidence?.cotUid &&
+        request.evidence?.certificateFingerprint
+      )) {
+        return sendJson(res, 409, { ok: false, error: "verified_cot_gateway_required" });
+      }
+      const result = operationalEntityStore.upsert(request, {
+        actor: auth.session.username,
+        missionId
+      });
+      for (const event of result.events) {
+        securityAudit.record({
+          event: event.event,
+          actor: auth.session.username,
+          entityId: result.entity.id,
+          missionId,
+          entityType: result.entity.type,
+          source: result.entity.source,
+          from: event.from,
+          to: event.to
+        });
+      }
+      if (result.duplicate) {
+        securityAudit.record({ event: "operational_entity_duplicate_suppressed", actor: auth.session.username, entityId: result.entity.id, missionId });
+      }
+      sendJson(res, result.duplicate ? 200 : result.entity.revision === 1 ? 201 : 202, result);
+    } catch (error) {
+      securityAudit.record({ event: "operational_entity_rejected", actor: auth.session.username, reason: error.message });
+      sendJson(res, 422, { ok: false, error: error.message });
+    }
     return;
   }
 
@@ -1174,6 +1608,23 @@ async function route({
     try {
       const request = normalizeLocationRecord(JSON.parse(await readBody(req, maxBodyBytes) || "{}"));
       const record = missionStore.add(request);
+      const missionId = String(missionConfigStore.get().identity?.code ?? "TRILYNK").slice(0, 80);
+      const entityResult = record.source === "browser-gps" ? operationalEntityStore.upsert({
+        id: `operator:${auth.session.username}`,
+        name: auth.session.username,
+        type: "OPERATOR",
+        source: "GPS",
+        missionId,
+        lat: record.lat,
+        lon: record.lon,
+        accuracy: request.accuracy,
+        observedAt: request.timestamp,
+        confirmedAt: record.createdAt,
+        confidence: { score: request.accuracy != null && request.accuracy <= 20 ? 90 : request.accuracy <= 100 ? 65 : 35, label: request.accuracy <= 20 ? "ALTA" : request.accuracy <= 100 ? "MEDIA" : "BAJA", pntStatus: "REAL_UNVERIFIED" },
+        transport: "LOCAL",
+        observationId: `browser-gps:${auth.session.username}:${request.timestamp}`,
+        evidence: { deviceId: `browser:${auth.session.username}`, permission: request.evidence?.permission ?? "GRANTED" }
+      }, { actor: auth.session.username, missionId }) : null;
       const audit = securityAudit.record({
         event: record.source === "browser-gps" ? "gps_real_recorded" : "gps_demo_recorded",
         actor: auth.session.username,
@@ -1182,7 +1633,10 @@ async function route({
         source: record.source,
         accuracy: request.accuracy
       });
-      sendJson(res, 202, { ok: true, record, auditHash: audit.hash });
+      for (const event of entityResult?.events ?? []) {
+        securityAudit.record({ event: event.event, actor: auth.session.username, entityId: entityResult.entity.id, missionId, entityType: "OPERATOR", source: "GPS", from: event.from, to: event.to });
+      }
+      sendJson(res, 202, { ok: true, record, entity: entityResult?.entity ?? null, auditHash: audit.hash });
     } catch (error) {
       securityAudit.record({
         event: "gps_record_rejected",
@@ -1204,7 +1658,17 @@ async function route({
       source: body.source,
       permission: body.permission,
       reason: body.reason,
-      mode: body.mode
+      mode: body.mode,
+      observedAt: body.observedAt,
+      ageMs: body.ageMs != null && Number.isFinite(Number(body.ageMs)) ? Number(body.ageMs) : null,
+      lat: body.lat != null && Number.isFinite(Number(body.lat)) ? Number(body.lat) : null,
+      lon: body.lon != null && Number.isFinite(Number(body.lon)) ? Number(body.lon) : null,
+      accuracy: body.accuracy != null && Number.isFinite(Number(body.accuracy)) ? Number(body.accuracy) : null,
+      quality: String(body.quality ?? "").slice(0, 40),
+      confidence: String(body.confidence ?? "").slice(0, 40),
+      coverage: String(body.coverage ?? "").slice(0, 80),
+      previousMode: String(body.previousMode ?? "").slice(0, 40),
+      distanceKm: body.distanceKm != null && Number.isFinite(Number(body.distanceKm)) ? Number(body.distanceKm) : null
     });
     sendJson(res, 202, { ok: true, auditHash: entry.hash });
     return;
@@ -1215,12 +1679,49 @@ async function route({
     if (!permission.ok) return sendJson(res, permission.statusCode, permission);
     const body = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
     const entry = securityAudit.record({
-      event: body.event ?? "compass_event",
+      event: String(body.event ?? "compass_event").slice(0, 100),
       actor: auth.session.username,
-      mode: body.mode,
-      heading: body.heading,
-      source: body.source,
-      north: body.north
+      mode: String(body.mode ?? "").slice(0, 40),
+      status: String(body.status ?? "").slice(0, 60),
+      heading: body.heading != null && Number.isFinite(Number(body.heading)) ? Number(body.heading) : null,
+      accuracy: body.accuracy != null && Number.isFinite(Number(body.accuracy)) ? Number(body.accuracy) : null,
+      quality: String(body.quality ?? "").slice(0, 40),
+      confidence: String(body.confidence ?? "").slice(0, 40),
+      source: String(body.source ?? "").slice(0, 80),
+      north: String(body.north ?? "").slice(0, 30),
+      screenAngle: body.screenAngle != null && Number.isFinite(Number(body.screenAngle)) ? Number(body.screenAngle) : null,
+      observedAt: body.observedAt ? String(body.observedAt).slice(0, 40) : null
+    });
+    sendJson(res, 202, { ok: true, auditHash: entry.hash });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/pnt/audit") {
+    const permission = requirePermission(authService, auth.session, "mission:view");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const body = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
+    const reasons = Array.isArray(body.reasons)
+      ? body.reasons.slice(0, 8).map((reason) => String(reason).slice(0, 100))
+      : [];
+    const entry = securityAudit.record({
+      event: "pnt_confidence_transition",
+      actor: auth.session.username,
+      policyVersion: String(body.policyVersion ?? "").slice(0, 40),
+      status: String(body.status ?? "unavailable").slice(0, 30),
+      score: finiteNumberOrNull(body.score),
+      confidence: String(body.confidence ?? "NINGUNA").slice(0, 20),
+      validationState: String(body.validationState ?? "REAL_UNVERIFIED").slice(0, 30),
+      assessedAt: body.assessedAt ? String(body.assessedAt).slice(0, 40) : null,
+      positionSource: String(body.positionSource ?? "none").slice(0, 80),
+      navigationSource: String(body.navigationSource ?? "none").slice(0, 80),
+      timeSource: String(body.timeSource ?? "none").slice(0, 80),
+      positionAgeMs: finiteNumberOrNull(body.positionAgeMs),
+      navigationAgeMs: finiteNumberOrNull(body.navigationAgeMs),
+      timeAgeMs: finiteNumberOrNull(body.timeAgeMs),
+      horizontalUncertaintyMeters: finiteNumberOrNull(body.horizontalUncertaintyMeters),
+      headingUncertaintyDegrees: finiteNumberOrNull(body.headingUncertaintyDegrees),
+      timeUncertaintyMs: finiteNumberOrNull(body.timeUncertaintyMs),
+      reasons
     });
     sendJson(res, 202, { ok: true, auditHash: entry.hash });
     return;
@@ -1253,6 +1754,15 @@ async function route({
       return sendJson(res, 409, { error: "confirmation_required", requiredFields: ["confirmation", "reason"] });
     }
     const result = airSimulator.handleCommand(command);
+    securityAudit.record({
+      event: "air_command_evaluated",
+      actor: auth.session?.username ?? command.operatorId ?? "local",
+      commandType: command.type,
+      source: "SIMULATION",
+      accepted: result.accepted,
+      reason: result.auditEntry?.reason ?? null,
+      realHardwareConnected: false
+    });
     sendJson(res, result.accepted ? 202 : 422, result);
     return;
   }
@@ -1271,6 +1781,16 @@ async function route({
     const body = await readBody(req, maxBodyBytes);
     const request = JSON.parse(body);
     const session = mediaStore.save(createMediaSession(request));
+    securityAudit.record({
+      event: "media_session_requested",
+      actor: auth.session?.username ?? request.operatorId ?? "local",
+      sessionId: session.id,
+      kind: session.kind,
+      transport: session.transportType,
+      status: session.status,
+      mediaPlane: session.mediaPlane,
+      rejectReason: session.rejectReason ?? null
+    });
     sendJson(res, session.status === "REJECTED" ? 422 : 202, { session });
     return;
   }
@@ -1285,6 +1805,7 @@ async function route({
       return;
     }
     const updated = mediaStore.save(activateSession(session));
+    securityAudit.record({ event: "media_session_activated", actor: auth.session?.username ?? "local", sessionId, kind: updated.kind, mediaPlane: updated.mediaPlane });
     sendJson(res, 200, { session: updated });
     return;
   }
@@ -1299,6 +1820,7 @@ async function route({
       return;
     }
     const updated = mediaStore.save(endSession(session));
+    securityAudit.record({ event: "media_session_ended", actor: auth.session?.username ?? "local", sessionId, kind: updated.kind, mediaPlane: updated.mediaPlane });
     sendJson(res, 200, { session: updated });
     return;
   }
@@ -1352,6 +1874,24 @@ async function route({
   }
 
   sendJson(res, 404, { error: "not_found" });
+}
+
+function currentCommunicationsInputs({ backhaulConfigured }) {
+  return {
+    ipStatus: {
+      transportId: "edge-http-local",
+      status: "AVAILABLE"
+    },
+    loraStatus: {
+      transportId: "lora-simulated",
+      status: "AVAILABLE",
+      maxPayloadBytes: 180
+    },
+    mediaStatus: {
+      mediaPlaneActive: VIDEO_TRANSPORT_POLICY.mediaPlaneActive
+    },
+    backhaulConfigured
+  };
 }
 
 function authenticateRequest({ req, url, authRequired, authService, securityAudit }) {
@@ -1533,10 +2073,10 @@ async function buildMapsDiagnostics(mapsDir) {
   const status = await buildMapsStatus(mapsDir);
   const activeMap = status.activeMap;
   const clientAssets = {
-    mapLibreModule: await fileExists(path.resolve("node_modules/maplibre-gl/dist/maplibre-gl.mjs")),
-    mapLibreWorker: await fileExists(path.resolve("node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs")),
-    mapLibreCss: await fileExists(path.resolve("node_modules/maplibre-gl/dist/maplibre-gl.css")),
-    pmtilesRuntime: await fileExists(path.resolve("node_modules/pmtiles/dist/pmtiles.js"))
+    mapLibreModule: await fileExists(path.join(EDGE_NODE_MODULES, "maplibre-gl/dist/maplibre-gl.mjs")),
+    mapLibreWorker: await fileExists(path.join(EDGE_NODE_MODULES, "maplibre-gl/dist/maplibre-gl-worker.mjs")),
+    mapLibreCss: await fileExists(path.join(EDGE_NODE_MODULES, "maplibre-gl/dist/maplibre-gl.css")),
+    pmtilesRuntime: await fileExists(path.join(EDGE_NODE_MODULES, "pmtiles/dist/pmtiles.js"))
   };
   let archive = null;
   if (activeMap?.type === "PMTILES") {
@@ -1623,11 +2163,11 @@ function buildMapWarnings({ activeMap, preparedMaps, manifest }) {
 
 async function serveVendorAsset({ reqPath, res }) {
   const vendorFiles = new Map([
-    ["/vendor/maplibre/maplibre-gl.mjs", path.resolve("node_modules/maplibre-gl/dist/maplibre-gl.mjs")],
-    ["/vendor/maplibre/maplibre-gl-shared.mjs", path.resolve("node_modules/maplibre-gl/dist/maplibre-gl-shared.mjs")],
-    ["/vendor/maplibre/maplibre-gl-worker.mjs", path.resolve("node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs")],
-    ["/vendor/maplibre/maplibre-gl.css", path.resolve("node_modules/maplibre-gl/dist/maplibre-gl.css")],
-    ["/vendor/pmtiles/pmtiles.js", path.resolve("node_modules/pmtiles/dist/pmtiles.js")]
+    ["/vendor/maplibre/maplibre-gl.mjs", path.join(EDGE_NODE_MODULES, "maplibre-gl/dist/maplibre-gl.mjs")],
+    ["/vendor/maplibre/maplibre-gl-shared.mjs", path.join(EDGE_NODE_MODULES, "maplibre-gl/dist/maplibre-gl-shared.mjs")],
+    ["/vendor/maplibre/maplibre-gl-worker.mjs", path.join(EDGE_NODE_MODULES, "maplibre-gl/dist/maplibre-gl-worker.mjs")],
+    ["/vendor/maplibre/maplibre-gl.css", path.join(EDGE_NODE_MODULES, "maplibre-gl/dist/maplibre-gl.css")],
+    ["/vendor/pmtiles/pmtiles.js", path.join(EDGE_NODE_MODULES, "pmtiles/dist/pmtiles.js")]
   ]);
   const filePath = vendorFiles.get(reqPath);
   if (!filePath) return false;
@@ -2093,4 +2633,29 @@ async function sendFile(res, filePath, { contentType, disposition }) {
     }
     throw error;
   }
+}
+
+function canAccessConversation(chatStore, conversationId, actor) {
+  if (typeof chatStore.getConversation !== "function") return conversationId === "mission";
+  const conversation = chatStore.getConversation(conversationId);
+  if (!conversation) return false;
+  return conversation.members.length === 0 || conversation.members.includes(actor);
+}
+
+function attachmentReference(attachment) {
+  return {
+    id: attachment.id,
+    fileName: attachment.fileName,
+    mimeType: attachment.mimeType,
+    sizeBytes: attachment.sizeBytes,
+    sha256: attachment.sha256,
+    status: attachment.status,
+    downloadUrl: `/v1/chat/attachments/${encodeURIComponent(attachment.id)}/content`
+  };
+}
+
+function finiteNumberOrNull(value) {
+  if (value == null || value === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
 }

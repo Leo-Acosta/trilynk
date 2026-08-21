@@ -3,8 +3,14 @@ import {
   formatHeading,
   headingCardinal,
   normalizeHeading,
+  normalizeScreenOrientation,
   shortestHeadingDelta
 } from "./compass-math.js";
+import {
+  appendCompassSample,
+  COMPASS_STATUS,
+  evaluateCompassHealth
+} from "./compass-domain.js";
 import {
   appendWaypoint,
   moveWaypoint,
@@ -16,17 +22,28 @@ import {
 } from "./plan-editing.js";
 import { createResponsiveShell } from "./responsive-shell.js";
 import {
+  buildGpsObservation,
   CAMERA_MODE,
   distanceToBoundsKm,
+  evaluateCoverage,
+  evaluateGpsHealth,
   GPS_STATUS,
+  GPS_THRESHOLDS,
   gpsStatusAfterEvent,
   isFreshGpsSample,
   pointInBounds,
   sampleAgeMs
 } from "./gps-domain.js";
 import { smallestVerifiedMapForPoint, validateMapCatalog, verifiedFallback } from "./map-catalog.js";
+import {
+  estimateClockObservation,
+  evaluatePntConfidence,
+  PNT_STATUS
+} from "./pnt-domain.js";
 
-const CLIENT_BUILD = "gate-02-responsive-shell-4";
+const CLIENT_BUILD = "gate-09-4-stability-checkpoint-1";
+const ATTACHMENT_MAX_BYTES = 50 * 1024 * 1024;
+const ATTACHMENT_CHUNK_BYTES = 128 * 1024;
 const MAP_STATUS_RETRY_DELAYS_MS = [0, 400, 1200];
 const MAP_RENDER_RETRY_DELAYS_MS = [0, 600, 1600];
 
@@ -50,9 +67,13 @@ const endpoints = {
   ip: "/v1/transport/status",
   lora: "/v1/lora/status",
   media: "/v1/media/status",
+  mediaHealth: "/v1/media/health-check",
   mediaSessions: "/v1/media/sessions",
   chat: "/v1/chat/messages",
+  chatConversations: "/v1/chat/conversations",
+  chatAttachments: "/v1/chat/attachments",
   mission: "/v1/mission/records",
+  entities: "/v1/mission/entities?includePlan=true",
   maps: "/v1/maps/status",
   mapsDiagnostics: "/v1/maps/diagnostics",
   mapsPrepare: "/v1/maps/prepare",
@@ -63,6 +84,10 @@ const endpoints = {
   security: "/v1/security/status",
   systemHealth: "/v1/system/health",
   compassAudit: "/v1/compass/audit",
+  pntStatus: "/v1/pnt/status",
+  pntAudit: "/v1/pnt/audit",
+  communications: "/v1/communications/status",
+  communicationsEvaluate: "/v1/communications/evaluate",
   securityAudit: "/v1/security/audit",
   securityAuditExport: "/v1/security/audit/export",
   modules: "/v1/modules/status",
@@ -82,6 +107,9 @@ let refreshTimer = null;
 let refreshInFlight = null;
 let state = {};
 let chatKindFilter = "";
+let chatSearchQuery = "";
+let conversationTypeFilter = "";
+let selectedConversationId = "mission";
 let csrfToken = "";
 let currentSession = null;
 let airEnduranceSnapshot = null;
@@ -90,6 +118,33 @@ let selectedOperationExport = null;
 let lastVerifiedOperation = null;
 let operationalGeoJsonCache = null;
 let operationalGeoJsonUrl = "";
+const pendingUiActions = new Set();
+
+async function runUiActionOnce(key, buttonIds, action) {
+  if (pendingUiActions.has(key)) {
+    toast("Accion en curso. Espere la confirmacion local.");
+    return null;
+  }
+
+  const buttons = buttonIds
+    .map((id) => document.getElementById(id))
+    .filter(Boolean);
+  pendingUiActions.add(key);
+  buttons.forEach((button) => {
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+  });
+
+  try {
+    return await action();
+  } finally {
+    pendingUiActions.delete(key);
+    buttons.forEach((button) => {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+    });
+  }
+}
 let serverMapDiagnostics = null;
 let currentView = "overview";
 let planDraft = null;
@@ -97,16 +152,30 @@ let planDraftDirty = false;
 let planAddMode = false;
 let planMoveMode = false;
 let selectedPlanWaypointId = null;
+let selectedEntityId = null;
+let cartographySearchResults = [];
+const enabledEntityLayers = new Set(["OPERATOR", "TEAM", "RELAY", "VEHICLE", "SENSOR", "ASSET", "TRACKS"]);
 let lastRecoverySnapshot = null;
 let planMapSyncInFlight = null;
+let communicationsEvaluationInFlight = null;
 const compassState = {
   heading: 0,
   mode: "DEMO_MANUAL",
-  status: "DEMO MANUAL",
+  status: COMPASS_STATUS.DEMO,
   accuracy: null,
   north: "PENDIENTE",
   source: "slider manual",
   permission: "PENDIENTE",
+  quality: "DEMO",
+  confidence: "NINGUNA",
+  screenAngle: 0,
+  lastReading: null,
+  acquisitionStartedAt: null,
+  samples: [],
+  requested: false,
+  paused: false,
+  watchdog: null,
+  lastAuditStatus: null,
   lastDelta: 0,
   listener: null
 };
@@ -120,10 +189,29 @@ const locationState = {
   cameraMode: CAMERA_MODE.LIBRE,
   lastError: "--",
   support: "NO VERIFICADO",
-  secureContext: window.isSecureContext ? "SEGURO" : "NO SEGURO"
+  secureContext: window.isSecureContext ? "SEGURO" : "NO SEGURO",
+  quality: "SIN MUESTRA",
+  confidence: "NINGUNA",
+  coverage: { status: "SIN COBERTURA CONFIGURADA", inside: null, distanceKm: null },
+  movement: { distanceMeters: 0, totalDistanceMeters: 0, speed: null, heading: null, moved: false },
+  consecutiveErrors: 0,
+  lastTransition: null,
+  acquisitionTimer: null,
+  fallbackTimer: null,
+  activationId: 0
+};
+const pntState = {
+  time: null,
+  assessment: null,
+  lastAuditKey: null
 };
 const mapAdapter = createDemoMapAdapter("mission-map");
-const offlineMap = createOfflineMapGuard({ containerId: "offline-map-layer", onUserPan: suspendGpsFollowByUser });
+const offlineMap = createOfflineMapGuard({
+  containerId: "offline-map-layer",
+  onUserPan: suspendGpsFollowByUser,
+  onEntitySelect: selectOperationalEntity,
+  onFeatureInspect: renderCartographyFeatureDetail
+});
 const planOfflineMap = createOfflineMapGuard({
   containerId: "plan-offline-map-layer",
   onMapClick: addPlanWaypointFromMap
@@ -145,6 +233,31 @@ document.querySelectorAll("[data-chat-kind]").forEach((button) => {
       candidate.classList.toggle("is-active", candidate === button);
     });
     renderChat();
+  });
+});
+document.querySelectorAll("[data-conversation-type]").forEach((button) => {
+  button.addEventListener("click", () => {
+    conversationTypeFilter = button.dataset.conversationType;
+    document.querySelectorAll("[data-conversation-type]").forEach((candidate) => candidate.classList.toggle("is-active", candidate === button));
+    renderConversations();
+  });
+});
+document.querySelectorAll("[data-message-pane-target]").forEach((button) => {
+  button.addEventListener("click", () => setMessagePane(button.dataset.messagePaneTarget));
+});
+document.querySelectorAll("[data-composer-toggle]").forEach((button) => {
+  button.addEventListener("click", () => toggleComposerTool(button.dataset.composerToggle));
+});
+document.getElementById("message-search-input").addEventListener("input", (event) => {
+  chatSearchQuery = event.currentTarget.value.trim().toLocaleLowerCase("es");
+  renderChat();
+});
+document.getElementById("message-input").addEventListener("input", saveCurrentMessageDraft);
+document.querySelectorAll("[data-entity-layer]").forEach((input) => {
+  input.addEventListener("change", () => {
+    if (input.checked) enabledEntityLayers.add(input.dataset.entityLayer);
+    else enabledEntityLayers.delete(input.dataset.entityLayer);
+    renderOperationalEntities();
   });
 });
 document.getElementById("refresh").addEventListener("click", refresh);
@@ -183,6 +296,7 @@ document.getElementById("recovery-create").addEventListener("click", createRecov
 document.getElementById("recovery-verify").addEventListener("click", verifyRecoverySnapshot);
 document.getElementById("compass-activate").addEventListener("click", activateCompass);
 document.getElementById("compass-demo").addEventListener("click", enableCompassDemo);
+document.getElementById("compass-calibrate").addEventListener("click", requestCompassCalibration);
 document.getElementById("compass-heading-input").addEventListener("input", updateCompassDemoHeading);
 document.getElementById("gps-activate-panel").addEventListener("click", activateGpsReal);
 document.getElementById("gps-diagnostic").addEventListener("click", diagnoseGps);
@@ -197,6 +311,20 @@ document.getElementById("map-prepare-current").addEventListener("click", prepare
 document.getElementById("map-keep-view").addEventListener("click", () => { locationState.follow = false; locationState.cameraMode = CAMERA_MODE.LIBRE; renderLocationStatus(); });
 document.getElementById("map-auto-package").addEventListener("click", selectBestMapForCurrentGps);
 document.getElementById("map-package-select").addEventListener("change", selectMapPackage);
+document.getElementById("cartography-search-form").addEventListener("submit", searchCartography);
+document.getElementById("cartography-density").addEventListener("change", (event) => {
+  offlineMap.setLabelDensity(event.currentTarget.value);
+  planOfflineMap.setLabelDensity(event.currentTarget.value);
+  renderCartographyDiagnostics();
+});
+document.querySelectorAll("[data-cartography-layer]").forEach((input) => {
+  input.addEventListener("change", () => {
+    const group = input.dataset.cartographyLayer;
+    offlineMap.setCartographyLayerVisibility(group, input.checked);
+    planOfflineMap.setCartographyLayerVisibility(group, input.checked);
+    renderCartographyDiagnostics();
+  });
+});
 document.getElementById("field-sos").addEventListener("click", () => showView("sos"));
 document.getElementById("sos-form").addEventListener("submit", sendSos);
 document.getElementById("sos-form-secondary").addEventListener("submit", sendSos);
@@ -204,6 +332,11 @@ document.getElementById("sos-open-map").addEventListener("click", () => showView
 document.getElementById("sos-fill-gps").addEventListener("click", fillSosDemoGps);
 document.getElementById("sos-cancel").addEventListener("click", cancelSosVisual);
 document.getElementById("chat-form").addEventListener("submit", sendChatMessage);
+document.getElementById("conversation-form").addEventListener("submit", createConversation);
+document.getElementById("conversation-list").addEventListener("click", selectConversation);
+document.getElementById("chat-messages").addEventListener("click", recordMessageReceipt);
+document.getElementById("attachment-form").addEventListener("submit", uploadSecureAttachment);
+document.getElementById("attachment-list").addEventListener("click", handleAttachmentAction);
 document.getElementById("mission-record-form").addEventListener("submit", addMissionRecord);
 document.getElementById("open-chat").addEventListener("click", focusChat);
 document.getElementById("quick-text").addEventListener("click", sendQuickText);
@@ -241,6 +374,8 @@ document.getElementById("plan-layer-coverage").addEventListener("change", (event
 document.getElementById("air-move-form").addEventListener("submit", moveAir);
 document.getElementById("air-rth").addEventListener("click", returnAirHome);
 document.getElementById("air-forbidden").addEventListener("click", testForbiddenAirCommand);
+document.getElementById("air-link-loss").addEventListener("click", () => setSimulatedAirLink(false));
+document.getElementById("air-link-reconnect").addEventListener("click", () => setSimulatedAirLink(true));
 document.querySelectorAll(".touch-keyboard button").forEach((button) => {
   button.addEventListener("click", () => handleTouchKeyboard(button));
 });
@@ -249,7 +384,20 @@ showView("overview");
 initialize();
 setInterval(tickAirEnduranceClock, 1000);
 setInterval(refreshGpsFreshness, 1000);
+setInterval(refreshPntConfidence, 1000);
 setInterval(checkClientBuild, 30_000);
+compassState.watchdog = setInterval(refreshCompassFreshness, 1000);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    refreshGpsFreshness();
+    resumeCompassAfterVisibility();
+  } else {
+    pauseCompassForVisibility();
+  }
+});
+window.addEventListener("orientationchange", handleCompassScreenRotation, { passive: true });
+screen.orientation?.addEventListener?.("change", handleCompassScreenRotation);
+window.addEventListener("pagehide", releaseCompassResources, { once: true });
 
 async function initialize() {
   registerServiceWorker();
@@ -323,13 +471,30 @@ async function performRefresh() {
           "mapsPrepare",
           "locationRecord",
           "locationAudit",
+          "compassAudit",
+          "pntAudit",
+          "communicationsEvaluate",
+          "mediaHealth",
           "securityAuditExport"
         ].includes(key))
         .map(async ([key, url]) => {
+          const requestedAt = new Date().toISOString();
           const started = performance.now();
           const payload = await loadJson(url);
+          const receivedAt = new Date().toISOString();
           if (key === "systemHealth" && payload && !payload.error) {
             payload.localLatencyMs = Math.round(performance.now() - started);
+          }
+          if (key === "pntStatus" && payload && !payload.error) {
+            payload.clientRequestedAt = requestedAt;
+            payload.clientReceivedAt = receivedAt;
+            payload.roundTripMs = Math.round(performance.now() - started);
+            pntState.time = estimateClockObservation({
+              serverObservedAt: payload.observedAt,
+              clientRequestedAt: requestedAt,
+              clientReceivedAt: receivedAt,
+              source: payload.timeSource
+            });
           }
           return [key, payload];
         })
@@ -404,10 +569,13 @@ async function renderAll() {
   renderAirFacts();
   renderSessions();
   renderCounters();
+  renderConversations();
   renderChat();
   renderOperationalSummary();
   renderCompass();
   renderLocationStatus();
+  refreshPntConfidence({ audit: false });
+  await refreshCommunicationsArchitecture();
   await renderMapStatus();
   renderMissionConfig();
   renderPlan();
@@ -421,6 +589,7 @@ async function renderAll() {
     mapAdapter.render(state.mission?.records ?? [], state.maps);
   }
   offlineMap.renderRecords(state.mission?.records ?? []);
+  renderOperationalEntities();
   renderSecurity();
   renderSystemHealth();
   renderAudit();
@@ -687,16 +856,67 @@ function renderOperationalSummary() {
   setText("map-record-status", `${state.mission?.records?.length ?? 0} REG`);
 }
 
+function renderOperationalEntities() {
+  const all = Array.isArray(state.entities?.entities) ? state.entities.entities : [];
+  const visible = all.filter((entity) => {
+    const layer = ["WAYPOINT", "CHECKPOINT"].includes(entity.type) ? "WAYPOINT" : entity.type;
+    return enabledEntityLayers.has(layer);
+  });
+  const live = all.filter((entity) => entity.status === "LIVE").length;
+  setText("entity-live-count", `${live} LIVE`);
+  offlineMap.renderEntities(visible, {
+    showTracks: enabledEntityLayers.has("TRACKS"),
+    selectedEntityId
+  });
+  const selected = all.find((entity) => entity.id === selectedEntityId);
+  renderOperationalEntityDetail(selected);
+}
+
+function selectOperationalEntity(entityId) {
+  selectedEntityId = entityId;
+  renderOperationalEntities();
+}
+
+function renderOperationalEntityDetail(entity) {
+  if (!entity) {
+    setHtml("entity-detail", `
+      <strong>SIN TELEMETRIA VERIFICADA</strong>
+      <small>Toque una entidad para ver identidad, fuente, vigencia y trazabilidad. Active PLAN para ver puntos planificados.</small>`);
+    return;
+  }
+  const ageSeconds = Math.max(0, Math.round(Number(entity.ageMs ?? 0) / 1000));
+  const accuracy = entity.accuracy == null ? "NO APLICA" : `${Math.round(Number(entity.accuracy))} m`;
+  const heading = entity.heading == null ? "--" : `${Math.round(Number(entity.heading))} deg`;
+  const speed = entity.speed == null ? "--" : `${Number(entity.speed).toFixed(1)} m/s`;
+  setHtml("entity-detail", `
+    <div class="entity-detail-title">
+      <strong>${escapeHtml(String(entity.name))}</strong>
+      <span class="entity-state state-${escapeHtml(String(entity.status).toLowerCase())}">${escapeHtml(String(entity.status))}</span>
+    </div>
+    <dl>
+      <div><dt>Identidad</dt><dd>${escapeHtml(String(entity.id))} / ${escapeHtml(String(entity.type))}</dd></div>
+      <div><dt>Procedencia</dt><dd>${escapeHtml(String(entity.source))} / ${escapeHtml(String(entity.transport ?? "NONE"))}</dd></div>
+      <div><dt>Posicion</dt><dd>${Number(entity.lat).toFixed(6)}, ${Number(entity.lon).toFixed(6)}</dd></div>
+      <div><dt>Precision / edad</dt><dd>${accuracy} / ${ageSeconds} s</dd></div>
+      <div><dt>Rumbo / velocidad</dt><dd>${heading} / ${speed}</dd></div>
+      <div><dt>Confianza PNT</dt><dd>${escapeHtml(String(entity.confidence?.label ?? "NINGUNA"))} / ${Number(entity.confidence?.score ?? 0)}%</dd></div>
+      <div><dt>Confirmacion</dt><dd>${escapeHtml(String(entity.confirmedAt ?? "--"))}</dd></div>
+      <div><dt>Historial</dt><dd>${entity.history?.length ?? 0} observaciones</dd></div>
+    </dl>`);
+}
+
 function renderLocationStatus() {
   const backend = state.location ?? {};
   const latest = locationState.current ?? backend.latest ?? null;
-  const isReal = isFreshGpsSample(latest) && locationState.mode === GPS_STATUS.TRACKING;
+  const isReal = isFreshGpsSample(latest) && [GPS_STATUS.TRACKING, GPS_STATUS.DEGRADED].includes(locationState.mode);
   const labels = {
     [GPS_STATUS.OFF]: "GPS APAGADO",
     [GPS_STATUS.REQUESTING_PERMISSION]: "GPS SOLICITANDO PERMISO",
     [GPS_STATUS.ACQUIRING]: "GPS ADQUIRIENDO",
     [GPS_STATUS.TRACKING]: "GPS REAL ACTIVO",
-    [GPS_STATUS.STALE]: "GPS STALE",
+    [GPS_STATUS.DEGRADED]: "GPS DEGRADADO",
+    [GPS_STATUS.STALE]: "GPS UBICACION OBSOLETA",
+    [GPS_STATUS.LOST]: "GPS SENAL PERDIDA",
     [GPS_STATUS.DENIED]: "GPS DENEGADO",
     [GPS_STATUS.UNAVAILABLE]: "GPS NO DISPONIBLE",
     [GPS_STATUS.INSECURE_CONTEXT]: "GPS CONTEXTO INSEGURO",
@@ -713,23 +933,41 @@ function renderLocationStatus() {
   setText("gps-accuracy", latest?.accuracy != null ? `${Math.round(latest.accuracy)} m` : "--");
   const age = latest ? sampleAgeMs(latest) : Infinity;
   setText("gps-timestamp", latest?.timestamp ? `${formatTime(latest.timestamp)} / ${Number.isFinite(age) ? `${Math.round(age / 1000)} s` : "--"}` : latest?.createdAt ? formatTime(latest.createdAt) : "--");
+  setText("gps-signal-state", labels[locationState.mode] ?? locationState.mode);
+  setText("gps-quality-state", `${locationState.quality} / ${locationState.confidence}`);
+  setText("gps-motion-state", formatGpsMotion(locationState.movement));
+  setText("gps-coverage-state", formatGpsCoverage(locationState.coverage));
   setText("gps-follow-state", `${locationState.cameraMode}${locationState.follow ? " / ON" : " / OFF"}`);
   setText("gps-secure-state", `${locationState.secureContext} / ${locationState.support}`);
   setText("gps-error-state", locationState.lastError);
-  document.getElementById("gps-source-state").className = `badge ${isReal ? "ok" : [GPS_STATUS.DENIED, GPS_STATUS.UNAVAILABLE, GPS_STATUS.INSECURE_CONTEXT, GPS_STATUS.ERROR].includes(locationState.mode) ? "bad" : "warn"}`;
+  document.getElementById("gps-source-state").className = `badge ${locationState.mode === GPS_STATUS.TRACKING ? "ok" : [GPS_STATUS.DENIED, GPS_STATUS.UNAVAILABLE, GPS_STATUS.INSECURE_CONTEXT, GPS_STATUS.ERROR, GPS_STATUS.LOST].includes(locationState.mode) ? "bad" : "warn"}`;
+  document.getElementById("gps-signal-state")?.closest("span")?.classList.toggle("bad", [GPS_STATUS.LOST, GPS_STATUS.ERROR, GPS_STATUS.DENIED].includes(locationState.mode));
+  document.getElementById("gps-coverage-state")?.closest("span")?.classList.toggle("bad", locationState.coverage.inside === false);
   setText("gps-camera-mode", locationState.cameraMode.replace("_", " "));
   renderGpsCoverage(latest);
+}
+
+function formatGpsMotion(movement = {}) {
+  const speed = Number.isFinite(movement.speed) ? `${(movement.speed * 3.6).toFixed(1)} km/h` : "SIN VELOCIDAD";
+  const heading = Number.isFinite(movement.heading) ? `${Math.round(movement.heading)} deg` : "SIN RUMBO";
+  return `${movement.moved ? "MOVIMIENTO" : "ESTABLE"} / ${speed} / ${heading}`;
+}
+
+function formatGpsCoverage(coverage = {}) {
+  if (coverage.inside == null) return "SIN MAPA ACTIVO";
+  return coverage.inside ? "DENTRO DEL MAPA" : `FUERA / ${coverage.distanceKm.toFixed(1)} km`;
 }
 
 function renderGpsCoverage(latest) {
   const warning = document.getElementById("map-coverage-warning");
   const bounds = activeMapBounds();
-  if (!warning || !latest || !bounds || pointInBounds(latest, bounds)) {
+  locationState.coverage = evaluateCoverage(latest, bounds);
+  if (!warning || !latest || locationState.coverage.inside !== false) {
     warning?.classList.add("is-hidden");
     return;
   }
   warning.classList.remove("is-hidden");
-  setText("map-coverage-distance", `Distancia aproximada al limite: ${distanceToBoundsKm(latest, bounds).toFixed(1)} km`);
+  setText("map-coverage-distance", `Distancia aproximada al limite: ${locationState.coverage.distanceKm.toFixed(1)} km`);
 }
 
 async function renderMapStatus() {
@@ -817,6 +1055,7 @@ async function renderMapStatus() {
     ? layers.slice(0, 12).map((layer) => `<span>${escapeHtml(layer)}</span>`).join("")
     : "<span>sin capas preparadas</span>");
   renderMapCatalog(maps);
+  renderCartographyDiagnostics();
 }
 
 function renderMapCatalog(maps) {
@@ -829,6 +1068,61 @@ function renderMapCatalog(maps) {
     ? packages.map((entry) => `<option value="${escapeHtml(entry.id)}"${entry.id === selected ? " selected" : ""}>${escapeHtml(entry.name)} / ${(entry.sizeBytes / 1024 / 1024).toFixed(1)} MB / z${entry.minZoom}-${entry.maxZoom} / ${escapeHtml(entry.status)}</option>`).join("")
     : "<option value=\"\">Catalogo no disponible</option>";
   select.disabled = packages.length === 0;
+}
+
+function searchCartography(event) {
+  event.preventDefault();
+  const query = document.getElementById("cartography-search-input")?.value?.trim() ?? "";
+  const target = document.getElementById("cartography-search-results");
+  if (query.length < 2) {
+    cartographySearchResults = [];
+    if (target) target.innerHTML = "<small>Escriba al menos dos caracteres.</small>";
+    return;
+  }
+  cartographySearchResults = offlineMap.searchLocal(query);
+  if (!target) return;
+  if (!cartographySearchResults.length) {
+    target.innerHTML = "<small>Sin coincidencias en las teselas cargadas de la vista actual.</small>";
+    return;
+  }
+  target.innerHTML = cartographySearchResults.slice(0, 12).map((result, index) => `
+    <button type="button" data-cartography-result="${index}">
+      <strong>${escapeHtml(result.name)}</strong>
+      <small>${escapeHtml(result.kindLabel)} · ${escapeHtml(result.sourceLayer)}</small>
+    </button>
+  `).join("");
+  target.querySelectorAll("[data-cartography-result]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const result = cartographySearchResults[Number(button.dataset.cartographyResult)];
+      if (!result) return;
+      offlineMap.focusSearchResult(result);
+      renderCartographyFeatureDetail(result);
+    });
+  });
+}
+
+function renderCartographyFeatureDetail(feature) {
+  const target = document.getElementById("cartography-feature-detail");
+  if (!target || !feature) return;
+  const coordinate = Array.isArray(feature.coordinate)
+    ? `${Number(feature.coordinate[1]).toFixed(5)}, ${Number(feature.coordinate[0]).toFixed(5)}`
+    : "--";
+  target.innerHTML = `
+    <strong>${escapeHtml(feature.name || "SIN NOMBRE")}</strong>
+    <span>${escapeHtml(feature.kindLabel || feature.kind || "Sin clasificar")}</span>
+    <small>Capa: ${escapeHtml(feature.sourceLayer || "--")} · ${escapeHtml(feature.provenance || "--")}</small>
+    <small>Coordenada consultada: ${escapeHtml(coordinate)}</small>
+  `;
+}
+
+function renderCartographyDiagnostics() {
+  const diagnostics = offlineMap.diagnostics();
+  const active = diagnostics.active && diagnostics.source === "PMTILES";
+  const source = document.getElementById("cartography-source-state");
+  if (source) {
+    source.textContent = active ? "PMTILES OFFLINE" : "FALLBACK";
+    source.className = `badge ${active ? "ok" : "warn"}`;
+  }
 }
 
 function activeMapBounds() {
@@ -875,119 +1169,166 @@ async function loadOfflineMapResilient(adapter, maps) {
 function renderCompass() {
   const heading = normalizeHeading(compassState.heading) ?? 0;
   const delta = shortestHeadingDelta(0, heading) ?? 0;
-  const statusClass = compassState.mode === "SENSOR_REAL" ? "ok" : compassState.mode === "DEMO_MANUAL" ? "warn" : "bad";
-  setText("compass-heading", formatHeading(heading));
-  setText("compass-cardinal", headingCardinal(heading));
+  const healthy = compassState.status === COMPASS_STATUS.TRACKING;
+  const caution = [COMPASS_STATUS.DEMO, COMPASS_STATUS.ACQUIRING, COMPASS_STATUS.CALIBRATION_REQUIRED, COMPASS_STATUS.STALE].includes(compassState.status);
+  const statusClass = healthy ? "ok" : caution ? "warn" : "bad";
+  setText("compass-heading", compassState.heading == null ? "--- deg" : formatHeading(heading));
+  setText("compass-cardinal", compassState.heading == null ? "--" : headingCardinal(heading));
   setText("compass-status", compassState.status);
   setText("compass-north-type", compassState.north);
   setText("compass-accuracy", compassState.accuracy == null ? "--" : `${Math.round(compassState.accuracy)} deg`);
   setText("compass-source", compassState.source);
-  setText("compass-note", compassState.mode === "SENSOR_REAL"
-    ? "Lectura entregada por el navegador. Validacion fisica pendiente."
-    : compassState.mode === "DEMO_MANUAL"
-      ? "DEMO / SIN SENSOR FISICO: rumbo manual para entrenamiento visual."
-      : "Sin sensor fisico disponible o sin permiso del navegador.");
+  setText("compass-quality", `${compassState.quality} / ${compassState.confidence}`);
+  setText("compass-rotation", `${compassState.screenAngle} deg`);
+  const ageMs = compassState.lastReading ? Math.max(0, Date.now() - compassState.lastReading.timestamp) : Infinity;
+  setText("compass-age", Number.isFinite(ageMs) ? `${(ageMs / 1000).toFixed(1)} s` : "--");
+  setText("compass-calibration", compassState.status === COMPASS_STATUS.CALIBRATION_REQUIRED || compassState.status === COMPASS_STATUS.INTERFERENCE
+    ? "REQUERIDA"
+    : compassState.mode === "SENSOR_REAL" ? "ESTABLE" : "--");
+  const notes = {
+    [COMPASS_STATUS.TRACKING]: "Lectura fisica vigente del navegador. Validacion de campo pendiente hasta GATE 15.",
+    [COMPASS_STATUS.CALIBRATION_REQUIRED]: "Calibre moviendo el equipo en figura de ocho, lejos de metal, imanes y corriente.",
+    [COMPASS_STATUS.INTERFERENCE]: "Rumbo inestable: aleje el equipo de metal, parlantes, motores y cableado energizado.",
+    [COMPASS_STATUS.STALE]: "La ultima lectura esta obsoleta; no usar para orientar una decision.",
+    [COMPASS_STATUS.LOST]: "El sensor dejo de entregar lecturas. Reactive o revise permisos y ciclo de vida.",
+    [COMPASS_STATUS.ACQUIRING]: "Esperando la primera lectura fisica valida del dispositivo.",
+    [COMPASS_STATUS.DEMO]: "DEMO / SIN SENSOR FISICO: rumbo manual para entrenamiento visual."
+  };
+  setText("compass-note", notes[compassState.status] ?? "Sensor no disponible, sin permiso o en contexto no seguro.");
   document.getElementById("compass-status").className = `badge ${statusClass}`;
   document.getElementById("compass-needle").style.transform = `translate(-50%, -92%) rotate(${delta}deg)`;
   document.getElementById("compass-face").style.setProperty("--heading", `${heading}deg`);
-  document.getElementById("compass-heading-input").value = String(Math.round(heading));
+  if (compassState.mode === "DEMO_MANUAL") {
+    document.getElementById("compass-heading-input").value = String(Math.round(heading));
+  }
   document.querySelectorAll(".map-compass").forEach((element) => {
     element.style.setProperty("--map-heading", `${heading}deg`);
     const label = element.querySelector("span");
-    if (label) label.textContent = headingCardinal(heading);
+    if (label) label.textContent = compassState.heading == null ? "--" : headingCardinal(heading);
   });
 }
 
 async function activateCompass() {
+  compassState.requested = true;
+  compassState.paused = false;
+  compassState.screenAngle = currentCompassScreenAngle();
+  if (!window.isSecureContext) {
+    setCompassMode({ mode: "UNAVAILABLE", status: COMPASS_STATUS.INSECURE_CONTEXT, source: "HTTPS requerido", north: "PENDIENTE", heading: null });
+    await auditCompass("compass_insecure_context");
+    toast("La brujula fisica requiere HTTPS o localhost seguro.");
+    return;
+  }
   if (!("DeviceOrientationEvent" in window)) {
     setCompassMode({
-      mode: "DEMO_MANUAL",
-      status: "DEMO MANUAL",
+      mode: "UNAVAILABLE",
+      status: COMPASS_STATUS.UNAVAILABLE,
       source: "DeviceOrientationEvent ausente",
-      north: "PENDIENTE"
+      north: "PENDIENTE",
+      heading: null
     });
     await auditCompass("compass_sensor_not_supported");
-    toast("Sensor no soportado en este navegador. Brújula queda en DEMO manual.");
+    toast("Sensor no soportado. Puede activar DEMO manual de forma explicita.");
     return;
   }
   try {
+    setCompassMode({ mode: "SENSOR_PENDING", status: COMPASS_STATUS.REQUESTING_PERMISSION, source: "solicitando permiso", heading: null });
     if (typeof DeviceOrientationEvent.requestPermission === "function") {
       const permission = await DeviceOrientationEvent.requestPermission();
       compassState.permission = permission;
       if (permission !== "granted") {
         setCompassMode({
-          mode: "DEMO_MANUAL",
-          status: "DEMO MANUAL",
+          mode: "UNAVAILABLE",
+          status: COMPASS_STATUS.DENIED,
           source: "permiso denegado",
-          north: "PENDIENTE"
+          north: "PENDIENTE",
+          heading: null
         });
         await auditCompass("compass_permission_denied");
-        toast("Permiso de brújula denegado. Queda en DEMO manual.");
+        toast("Permiso de brujula denegado. DEMO sigue disponible por separado.");
         return;
       }
+    } else {
+      compassState.permission = "NO SOLICITADO POR API";
     }
-    if (compassState.listener) {
-      window.removeEventListener("deviceorientationabsolute", compassState.listener);
-      window.removeEventListener("deviceorientation", compassState.listener);
-    }
-    compassState.listener = handleDeviceOrientation;
-    window.addEventListener("deviceorientationabsolute", compassState.listener, true);
-    window.addEventListener("deviceorientation", compassState.listener, true);
+    compassState.samples = [];
+    compassState.lastReading = null;
+    compassState.acquisitionStartedAt = Date.now();
+    attachCompassListeners();
     setCompassMode({
-      mode: "SENSOR_REAL",
-      status: "SENSOR REAL",
+      mode: "SENSOR_PENDING",
+      status: COMPASS_STATUS.ACQUIRING,
       source: "esperando sensor",
-      north: "PENDIENTE"
+      north: "PENDIENTE",
+      quality: "SIN LECTURA",
+      confidence: "NINGUNA",
+      heading: null
     });
     await auditCompass("compass_sensor_activated");
   } catch (error) {
     setCompassMode({
-      mode: "DEMO_MANUAL",
-      status: "DEMO MANUAL",
+      mode: "UNAVAILABLE",
+      status: COMPASS_STATUS.ERROR,
       source: error.message,
-      north: "PENDIENTE"
+      north: "PENDIENTE",
+      heading: null
     });
     await auditCompass("compass_permission_error");
-    toast("No se pudo activar sensor. Brújula queda en DEMO manual.");
+    toast("No se pudo activar el sensor. Revise permiso, HTTPS y compatibilidad.");
   }
 }
 
 function handleDeviceOrientation(event) {
-  const reading = compassHeadingFromDeviceOrientation(event);
+  const reading = compassHeadingFromDeviceOrientation(event, currentCompassScreenAngle());
   if (reading.heading == null) return;
+  if (!reading.absolute && compassState.lastReading?.absolute && Date.now() - compassState.lastReading.timestamp < 1_500) return;
+  const observed = { ...reading, timestamp: Date.now() };
+  compassState.lastReading = observed;
+  compassState.samples = appendCompassSample(compassState.samples, observed);
+  const health = evaluateCompassHealth({ sample: observed, samples: compassState.samples });
   setCompassMode({
     mode: "SENSOR_REAL",
-    status: "SENSOR REAL",
+    status: health.status,
     heading: reading.heading,
     accuracy: reading.accuracy,
     source: reading.source,
-    north: reading.north
+    north: reading.north,
+    screenAngle: reading.screenAngle,
+    quality: health.quality,
+    confidence: health.confidence
   });
+  auditCompassTransition(health.status);
 }
 
 async function enableCompassDemo() {
-  if (compassState.listener) {
-    window.removeEventListener("deviceorientationabsolute", compassState.listener);
-    window.removeEventListener("deviceorientation", compassState.listener);
-    compassState.listener = null;
-  }
+  compassState.requested = false;
+  compassState.paused = false;
+  detachCompassListeners();
   setCompassMode({
     mode: "DEMO_MANUAL",
-    status: "DEMO MANUAL",
+    status: COMPASS_STATUS.DEMO,
     heading: Number(document.getElementById("compass-heading-input").value),
     accuracy: null,
     source: "slider manual",
-    north: "PENDIENTE"
+    north: "PENDIENTE",
+    quality: "DEMO",
+    confidence: "NINGUNA",
+    lastReading: null,
+    acquisitionStartedAt: null,
+    samples: []
   });
   await auditCompass("compass_demo_enabled");
 }
 
 function updateCompassDemoHeading(event) {
   if (compassState.mode !== "DEMO_MANUAL") {
+    compassState.requested = false;
+    detachCompassListeners();
     compassState.mode = "DEMO_MANUAL";
-    compassState.status = "DEMO MANUAL";
+    compassState.status = COMPASS_STATUS.DEMO;
     compassState.source = "slider manual";
     compassState.north = "PENDIENTE";
+    compassState.quality = "DEMO";
+    compassState.confidence = "NINGUNA";
   }
   setCompassMode({
     heading: Number(event.currentTarget.value),
@@ -998,9 +1339,104 @@ function updateCompassDemoHeading(event) {
 function setCompassMode(update) {
   const previous = normalizeHeading(compassState.heading) ?? 0;
   Object.assign(compassState, update);
-  compassState.heading = normalizeHeading(compassState.heading) ?? 0;
-  compassState.lastDelta = shortestHeadingDelta(previous, compassState.heading) ?? 0;
+  compassState.heading = normalizeHeading(compassState.heading);
+  compassState.lastDelta = compassState.heading == null ? 0 : shortestHeadingDelta(previous, compassState.heading) ?? 0;
   renderCompass();
+}
+
+function currentCompassScreenAngle() {
+  return normalizeScreenOrientation(screen.orientation?.angle ?? window.orientation ?? 0);
+}
+
+function attachCompassListeners() {
+  detachCompassListeners();
+  compassState.listener = handleDeviceOrientation;
+  window.addEventListener("deviceorientationabsolute", compassState.listener, true);
+  window.addEventListener("deviceorientation", compassState.listener, true);
+}
+
+function detachCompassListeners() {
+  if (!compassState.listener) return;
+  window.removeEventListener("deviceorientationabsolute", compassState.listener, true);
+  window.removeEventListener("deviceorientation", compassState.listener, true);
+  compassState.listener = null;
+}
+
+function refreshCompassFreshness() {
+  if (!compassState.requested || compassState.mode === "DEMO_MANUAL" || compassState.paused) return;
+  const health = evaluateCompassHealth({
+    sample: compassState.lastReading,
+    samples: compassState.samples,
+    acquisitionStartedAt: compassState.acquisitionStartedAt
+  });
+  setCompassMode({ status: health.status, quality: health.quality, confidence: health.confidence });
+  auditCompassTransition(health.status);
+}
+
+function auditCompassTransition(status) {
+  if (compassState.lastAuditStatus === status) return;
+  compassState.lastAuditStatus = status;
+  void auditCompass(`compass_status_${String(status).toLowerCase().replaceAll(" ", "_")}`);
+}
+
+async function requestCompassCalibration() {
+  if (!compassState.requested) {
+    toast("Active SENSOR antes de iniciar la calibracion fisica.");
+    return;
+  }
+  compassState.samples = [];
+  compassState.lastReading = null;
+  compassState.acquisitionStartedAt = Date.now();
+  compassState.lastAuditStatus = null;
+  setCompassMode({
+    mode: "SENSOR_PENDING",
+    status: COMPASS_STATUS.ACQUIRING,
+    heading: null,
+    accuracy: null,
+    quality: "CALIBRANDO",
+    confidence: "NINGUNA",
+    source: "reinicio de calibracion"
+  });
+  await auditCompass("compass_calibration_requested");
+  toast("Calibracion iniciada: mueva el equipo en figura de ocho lejos de metal y motores.");
+}
+
+function handleCompassScreenRotation() {
+  const previous = compassState.screenAngle;
+  compassState.screenAngle = currentCompassScreenAngle();
+  if (previous !== compassState.screenAngle && compassState.requested) {
+    compassState.samples = [];
+    compassState.lastReading = null;
+    compassState.acquisitionStartedAt = Date.now();
+    setCompassMode({ mode: "SENSOR_PENDING", status: COMPASS_STATUS.ACQUIRING, heading: null, source: "rotacion de pantalla" });
+    void auditCompass("compass_screen_rotated");
+  } else {
+    renderCompass();
+  }
+}
+
+function pauseCompassForVisibility() {
+  if (!compassState.requested) return;
+  compassState.paused = true;
+  detachCompassListeners();
+  setCompassMode({ status: COMPASS_STATUS.STALE, quality: "PAUSADA", confidence: "BAJA", source: "aplicacion en segundo plano" });
+}
+
+function resumeCompassAfterVisibility() {
+  if (!compassState.requested || !compassState.paused) return;
+  compassState.paused = false;
+  compassState.samples = [];
+  compassState.lastReading = null;
+  compassState.acquisitionStartedAt = Date.now();
+  attachCompassListeners();
+  setCompassMode({ mode: "SENSOR_PENDING", status: COMPASS_STATUS.ACQUIRING, heading: null, source: "reanudando sensor" });
+  void auditCompass("compass_sensor_resumed");
+}
+
+function releaseCompassResources() {
+  detachCompassListeners();
+  if (compassState.watchdog) clearInterval(compassState.watchdog);
+  compassState.watchdog = null;
 }
 
 async function auditCompass(event) {
@@ -1008,9 +1444,160 @@ async function auditCompass(event) {
   await postJson(endpoints.compassAudit, {
     event,
     mode: compassState.mode,
+    status: compassState.status,
     heading: normalizeHeading(compassState.heading),
+    accuracy: compassState.accuracy,
+    quality: compassState.quality,
+    confidence: compassState.confidence,
     source: compassState.source,
-    north: compassState.north
+    north: compassState.north,
+    screenAngle: compassState.screenAngle,
+    observedAt: compassState.lastReading?.timestamp ? new Date(compassState.lastReading.timestamp).toISOString() : null
+  });
+}
+
+function refreshPntConfidence({ audit = true } = {}) {
+  const assessment = evaluatePntConfidence({
+    gps: {
+      status: locationState.mode,
+      source: locationState.source,
+      sample: locationState.current
+    },
+    compass: {
+      mode: compassState.mode,
+      status: compassState.status,
+      heading: compassState.heading,
+      accuracy: compassState.accuracy,
+      source: compassState.source,
+      north: compassState.north,
+      absolute: compassState.lastReading?.absolute === true,
+      timestamp: compassState.lastReading?.timestamp ?? null
+    },
+    time: pntState.time
+  });
+  pntState.assessment = assessment;
+  renderPntConfidence(assessment);
+  if (!audit || !currentSession || !csrfToken) return assessment;
+  const auditKey = [
+    assessment.status,
+    assessment.confidence,
+    assessment.position.available,
+    assessment.position.stale,
+    assessment.navigation.available,
+    assessment.navigation.stale,
+    assessment.timing.available,
+    assessment.timing.conflicting
+  ].join(":");
+  if (auditKey !== pntState.lastAuditKey) {
+    pntState.lastAuditKey = auditKey;
+    void auditPntTransition(assessment);
+  }
+  return assessment;
+}
+
+function renderPntConfidence(assessment = pntState.assessment) {
+  if (!assessment) return;
+  const labels = {
+    [PNT_STATUS.TRUSTED]: "CONFIANZA ALTA",
+    [PNT_STATUS.DEGRADED]: "DEGRADADO",
+    [PNT_STATUS.STALE]: "OBSOLETO",
+    [PNT_STATUS.CONFLICTING]: "CONFLICTO",
+    [PNT_STATUS.UNAVAILABLE]: "NO DISPONIBLE",
+    [PNT_STATUS.SIMULATED]: "SIMULADO"
+  };
+  const badge = document.getElementById("pnt-status");
+  if (badge) {
+    badge.textContent = labels[assessment.status] ?? assessment.status;
+    badge.className = `badge ${assessment.status === PNT_STATUS.TRUSTED ? "ok" : [PNT_STATUS.DEGRADED, PNT_STATUS.STALE, PNT_STATUS.SIMULATED].includes(assessment.status) ? "warn" : "bad"}`;
+  }
+  const gauge = document.getElementById("pnt-gauge");
+  if (gauge) gauge.style.setProperty("--pnt-score", `${assessment.score * 3.6}deg`);
+  setText("pnt-score", `${assessment.score}`);
+  setText("pnt-confidence", assessment.confidence);
+  setText("pnt-position-score", `${assessment.position.score}%`);
+  setText("pnt-navigation-score", `${assessment.navigation.score}%`);
+  setText("pnt-time-score", `${assessment.timing.score}%`);
+  setPntBar("pnt-position-bar", assessment.position.score);
+  setPntBar("pnt-navigation-bar", assessment.navigation.score);
+  setPntBar("pnt-time-bar", assessment.timing.score);
+  setText("pnt-sources", `${shortSource(assessment.position.source)} / ${shortSource(assessment.navigation.source)} / ${shortSource(assessment.timing.source)}`);
+  setText("pnt-ages", `${formatPntAge(assessment.position.ageMs)} / ${formatPntAge(assessment.navigation.ageMs)} / ${formatPntAge(assessment.timing.ageMs)}`);
+  setText("pnt-uncertainty", `${formatUncertainty(assessment.uncertainty.horizontalMeters, "m")} / ${formatUncertainty(assessment.uncertainty.headingDegrees, "deg")} / ${formatUncertainty(assessment.uncertainty.timeMilliseconds, "ms")}`);
+  setText("pnt-validation", assessment.validationState);
+  const reasons = document.getElementById("pnt-reasons");
+  if (reasons) {
+    const entries = assessment.reasons.length ? assessment.reasons.slice(0, 3) : ["sin_alertas_pnt"];
+    reasons.innerHTML = entries.map((reason) => `<li>${escapeHtml(pntReasonLabel(reason))}</li>`).join("");
+  }
+}
+
+function setPntBar(id, value) {
+  const bar = document.getElementById(id);
+  if (bar) bar.style.width = `${Math.max(0, Math.min(100, Number(value) || 0))}%`;
+}
+
+function formatPntAge(value) {
+  if (!Number.isFinite(Number(value))) return "--";
+  return Number(value) < 1_000 ? `${Math.round(Number(value))} ms` : `${(Number(value) / 1_000).toFixed(Number(value) < 10_000 ? 1 : 0)} s`;
+}
+
+function formatUncertainty(value, unit) {
+  return Number.isFinite(Number(value)) ? `+/-${Math.round(Number(value))} ${unit}` : "--";
+}
+
+function shortSource(value) {
+  const source = String(value ?? "none");
+  if (source === "browser-gps") return "GPS";
+  if (source === "edge-local-clock") return "EDGE";
+  if (source.includes("deviceorientation")) return "SENSOR";
+  if (source.includes("manual")) return "DEMO";
+  return source === "none" ? "--" : source.slice(0, 12).toUpperCase();
+}
+
+function pntReasonLabel(reason) {
+  const labels = {
+    position_unavailable: "Posicion no disponible",
+    position_stale: "Posicion obsoleta",
+    position_signal_lost: "Senal GPS perdida",
+    position_implausible_jump: "Salto de posicion improbable",
+    heading_unavailable: "Rumbo no disponible",
+    heading_stale: "Rumbo obsoleto",
+    heading_signal_lost: "Sensor de rumbo sin lectura",
+    heading_relative_only: "Rumbo relativo, no norte absoluto",
+    heading_accuracy_unknown: "Precision de rumbo desconocida",
+    course_unavailable_without_motion: "Course no disponible sin movimiento",
+    time_source_unavailable: "Referencia horaria no disponible",
+    time_observation_stale: "Referencia horaria obsoleta",
+    sin_alertas_pnt: "Fuentes coherentes dentro de politica"
+  };
+  if (labels[reason]) return labels[reason];
+  if (reason.startsWith("position_accuracy_")) return `Incertidumbre GPS: ${reason.replace("position_accuracy_", "")}`;
+  if (reason.startsWith("heading_accuracy_")) return `Incertidumbre de rumbo: ${reason.replace("heading_accuracy_", "")}`;
+  if (reason.startsWith("course_heading_conflict_")) return `Course y rumbo difieren ${reason.replace("course_heading_conflict_", "")}`;
+  if (reason.startsWith("clock_offset_")) return `Reloj divergente: ${reason.replace("clock_offset_", "")}`;
+  if (reason.startsWith("time_uncertainty_")) return `Incertidumbre temporal: ${reason.replace("time_uncertainty_", "")}`;
+  return reason.replaceAll("_", " ");
+}
+
+async function auditPntTransition(assessment) {
+  await postJson(endpoints.pntAudit, {
+    event: "pnt_confidence_transition",
+    policyVersion: assessment.policyVersion,
+    status: assessment.status,
+    score: assessment.score,
+    confidence: assessment.confidence,
+    validationState: assessment.validationState,
+    assessedAt: assessment.assessedAt,
+    positionSource: assessment.position.source,
+    navigationSource: assessment.navigation.source,
+    timeSource: assessment.timing.source,
+    positionAgeMs: assessment.position.ageMs,
+    navigationAgeMs: assessment.navigation.ageMs,
+    timeAgeMs: assessment.timing.ageMs,
+    horizontalUncertaintyMeters: assessment.uncertainty.horizontalMeters,
+    headingUncertaintyDegrees: assessment.uncertainty.headingDegrees,
+    timeUncertaintyMs: assessment.uncertainty.timeMilliseconds,
+    reasons: assessment.reasons
   });
 }
 
@@ -1141,7 +1728,10 @@ function renderVoiceStatus() {
 
 function renderVideoStatus() {
   const policy = state.media?.videoTransportPolicy ?? {};
-  const primaryTransport = policy.primaryTransport ?? state.ip?.transportId ?? "HALOW/IP";
+  const source = state.media?.operationalSource ?? state.media?.sources?.[0] ?? {};
+  const sourceState = source.state ?? "OFFLINE";
+  const realOperational = sourceState === "REAL";
+  const primaryTransport = realOperational ? (source.transport || policy.primaryTransport || "NONE") : "NONE";
   const backupTransport = policy.backupTransport ?? "LORA_CONTROL";
   const ipAvailable = ["CONNECTED", "AVAILABLE"].includes(state.ip?.status);
   const loraFallback = Array.isArray(policy.loraFallback) ? policy.loraFallback.join("/") : "SOS/TEXTO/POS";
@@ -1152,8 +1742,25 @@ function renderVideoStatus() {
   setText("video-safe-state", policy.mode ?? (state.media?.videoCall ? "IP ONLY" : "BLOQUEADO"));
   setText("video-policy-ip", videoAllowed);
   setText("video-session-state", `${state.mediaSessions?.sessions?.length ?? 0} SES.`);
-  setText("video-record-state", policy.mediaPlaneActive ? "REC LOCAL" : "REC LOCAL DEMO");
-  setText("video-health-state", ipAvailable ? "DEMO ESTABLE" : "REVISAR");
+  setText("video-source-state", sourceState);
+  setText("video-source-identity", source.identity ?? "SIN FUENTE");
+  setText("video-source-origin", `${source.sourceType ?? "OFFLINE"} / ${source.origin ?? "NONE"}`);
+  setText("video-source-protocol", `Protocolo: ${source.protocol ?? "NONE"}`);
+  setText("video-source-age", `Antiguedad: ${formatAgeMs(source.ageMs)}`);
+  setText("video-resolution", source.resolution ? `Resolucion ${source.resolution}` : "RESOLUCION --");
+  setText("video-bitrate", source.bitrateKbps == null ? "SIN TELEMETRIA" : `${source.bitrateKbps} kbps`);
+  setText("video-latency", source.latencyMs == null ? "SIN TELEMETRIA" : `${source.latencyMs} ms`);
+  setText("video-packet-loss", source.packetLossPercent == null ? "SIN TELEMETRIA" : `${source.packetLossPercent}%`);
+  setText("video-encryption", source.encrypted == null ? "NO APLICA" : source.encrypted ? "ACTIVO" : "NO");
+  setText("video-encryption-state", source.encrypted === true ? "CIFRADO ACTIVO" : "NO APLICA");
+  setText("video-recording", source.localRecording ?? "OFF");
+  setText("video-recording-state", `GRABACION ${source.localRecording ?? "OFF"}`);
+  setText("video-record-state", `GRABACION ${source.localRecording ?? "OFF"}`);
+  setText("video-record-log", source.localRecording ?? "OFF");
+  setText("video-local-record-policy", source.localRecording ?? "OFF");
+  setText("video-real-source", realOperational ? "CONECTADA" : "NO CONECT.");
+  const healthLabel = realOperational ? "OPERATIVO" : sourceState === "DEMO" ? "DEMO / NO OPERATIVO" : sourceState;
+  setText("video-health-state", healthLabel);
   setText("video-route-state", `RUTA ${primaryTransport}`);
   setText("video-local-session", currentSession ? "ACTIVA" : "NO");
   setText("video-csrf-state", csrfToken ? "ACTIVO" : "NO");
@@ -1162,51 +1769,99 @@ function renderVideoStatus() {
   setText("video-lora-lane", `${backupTransport} ${loraFallback}`);
   setText("video-halow-log", ipAvailable ? "OK" : "REV.");
   setText("video-log-time", new Date().toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }));
-  setText("video-log-result", ipAvailable ? `OK/${safeDegradation} PASOS` : "DEGRADAR");
+  setText("video-log-result", realOperational && ipAvailable ? `OK/${safeDegradation} PASOS` : healthLabel);
 }
 
 function renderLinksStatus() {
-  const policy = state.media?.videoTransportPolicy ?? {};
-  const ipAvailable = ["CONNECTED", "AVAILABLE"].includes(state.ip?.status);
-  const loraAvailable = ["CONNECTED", "AVAILABLE"].includes(state.lora?.status);
-  const primaryTransport = policy.primaryTransport ?? "HALOW_IP";
-  const backupTransport = policy.backupTransport ?? "LORA_CONTROL_ONLY";
-  const loraFallback = Array.isArray(policy.loraFallback) ? policy.loraFallback.join(" / ") : "SOS / TEXT / POSITION / ACK";
-  const degradation = Array.isArray(policy.safeDegradation) ? policy.safeDegradation : [];
-  const mediaPlane = policy.mediaPlaneActive ? "ACTIVO" : "SENAL ONLY";
-  const health = ipAvailable && loraAvailable ? "RUTAS LISTAS" : ipAvailable ? "SIN RESPALDO" : "DEGRADAR";
+  const architecture = state.communications ?? {};
+  const transports = architecture.transports ?? [];
+  const routes = architecture.routes ?? {};
+  const halow = transports.find((transport) => transport.id === "HALOW_IP") ?? {};
+  const lora = transports.find((transport) => transport.id === "LORA") ?? {};
+  const backhaul = transports.find((transport) => transport.id === "BACKHAUL_IP") ?? {};
+  const sosRoute = routes.SOS ?? {};
+  const videoRoute = routes.VIDEO ?? {};
+  const degradation = Object.values(routes).filter((route) => route.status !== "READY");
+  const mediaPlane = halow.limits?.mediaPlane ?? "SIN TELEMETRIA";
+  const health = architecture.status === "OPERATIONAL" ? "OPERATIVO" : architecture.status === "SIMULATED" ? "SIMULADO / NO VALIDADO" : "SIN RUTA OBSERVADA";
 
   setText("links-health-state", health);
-  setText("links-halow-state", state.ip?.status ?? "--");
-  setText("links-lora-state", state.lora?.status ?? "--");
-  setText("links-backhaul-state", (state.media?.allowedTransports ?? []).includes("BACKHAUL") ? "RESERVA" : "NO CONFIG.");
-  setText("links-halow-latency", ipAvailable ? "42 ms DEMO" : "--");
-  setText("links-halow-capacity", ipAvailable ? "8.4 Mbps DEMO" : "--");
-  setText("links-halow-video", state.media?.videoCall ?? "--");
-  setText("links-lora-payload", `${state.lora?.maxPayloadBytes ?? "--"} B`);
-  setText("links-lora-fallback", loraFallback);
-  setText("links-lora-video", (state.media?.disallowedTransports ?? []).includes("LORA") ? "BLOQ." : "REV.");
-  setText("links-vpn-state", (state.media?.allowedTransports ?? []).includes("BACKHAUL") ? "RESERVA" : "NO EXT.");
-  setText("links-video-primary", state.media?.videoCall ?? "--");
-  setText("links-video-decision", policy.mode ?? "IP ONLY");
-  setText("links-primary-route", primaryTransport);
-  setText("links-backup-route", backupTransport);
+  setText("links-halow-state", communicationStateLabel(halow));
+  setText("links-lora-state", communicationStateLabel(lora));
+  setText("links-backhaul-state", communicationStateLabel(backhaul));
+  setText("links-halow-latency", metricOrUnknown(halow.metrics?.latencyMs, "ms"));
+  setText("links-halow-capacity", metricOrUnknown(halow.metrics?.capacityMbps, "Mbps"));
+  setText("links-halow-video", decisionLabel(videoRoute));
+  setText("links-lora-payload", `${lora.limits?.maxPayloadBytes ?? "--"} B`);
+  setText("links-lora-fallback", "SOS / POS / TEXTO BREVE");
+  setText("links-lora-video", lora.capabilities?.VIDEO === false ? "BLOQUEADO" : "--");
+  setText("links-vpn-state", backhaul.configured ? "SIN OBSERVACION" : "NO CONFIG.");
+  setText("links-video-primary", videoRoute.primary ?? "NINGUNA");
+  setText("links-video-decision", decisionLabel(videoRoute));
+  setText("links-primary-route", sosRoute.primary ?? "OUTBOX");
+  setText("links-backup-route", sosRoute.fallback?.join(" / ") || "OUTBOX");
   setText("links-media-plane", mediaPlane);
-  setText("links-policy-state", policy.mode ?? "--");
+  setText("links-policy-state", architecture.policyVersion ?? "--");
+  setText("links-pnt-state", `${String(architecture.pnt?.status ?? "unavailable").toUpperCase()} / ${architecture.pnt?.score ?? "--"}`);
+  setText("links-pnt-uncertainty", metricOrUnknown(architecture.pnt?.horizontalUncertaintyMeters, "m"));
   setText("links-firewall-state", state.security?.firewall?.mode ?? "--");
   setText("links-session-state", currentSession ? "ACTIVA" : "NO");
   setText("links-csrf-state", csrfToken ? "ACTIVO" : "NO");
   setText("links-log-time", new Date().toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }));
   setText("links-log-result", health);
-  setText("links-ip-log", ipAvailable ? "OK" : "REV.");
-  setText("links-lora-log", loraAvailable ? "OK" : "REV.");
+  setText("links-ip-log", communicationStateLabel(halow));
+  setText("links-lora-log", communicationStateLabel(lora));
   const halowMeter = document.getElementById("links-halow-meter");
   const loraMeter = document.getElementById("links-lora-meter");
-  if (halowMeter) halowMeter.style.width = ipAvailable ? "86%" : "24%";
-  if (loraMeter) loraMeter.style.width = loraAvailable ? "64%" : "18%";
+  if (halowMeter) halowMeter.style.width = halow.available ? "55%" : "0%";
+  if (loraMeter) loraMeter.style.width = lora.available ? "55%" : "0%";
+  setHtml("links-capability-matrix", Object.values(routes).map(renderCapabilityDecision).join("") || '<div class="traffic-row"><span>Sin evaluacion</span><strong>--</strong><strong>--</strong><em>--</em></div>');
   setHtml("links-degradation-list", degradation.length
-    ? degradation.map((step, index) => `<span><strong>${index + 1}</strong>${escapeHtml(humanizePolicyStep(step))}</span>`).join("")
+    ? degradation.map((route, index) => `<span><strong>${index + 1}</strong>${escapeHtml(route.payload)}: ${escapeHtml(decisionLabel(route))} / ${escapeHtml(humanizePolicyStep(route.semanticMode ?? "--"))}</span>`).join("")
     : '<span><strong>0</strong>Sin politica reportada</span>');
+}
+
+async function refreshCommunicationsArchitecture() {
+  if (!csrfToken || !pntState.assessment) return state.communications;
+  if (communicationsEvaluationInFlight) return communicationsEvaluationInFlight;
+  communicationsEvaluationInFlight = postJson(endpoints.communicationsEvaluate, { pnt: pntState.assessment });
+  try {
+    const assessment = await communicationsEvaluationInFlight;
+    if (assessment?.policyVersion) state.communications = assessment;
+    return state.communications;
+  } finally {
+    communicationsEvaluationInFlight = null;
+  }
+}
+
+function renderCapabilityDecision(route) {
+  const routeName = route.primary ?? (route.status === "OUTBOX" ? "OUTBOX" : "NINGUNA");
+  const fallback = route.fallback?.join(" / ") || "--";
+  return `<div class="traffic-row">
+    <span>${escapeHtml(route.payload)}</span>
+    <strong>${escapeHtml(routeName)}</strong>
+    <strong>${escapeHtml(fallback)}</strong>
+    <em class="decision-${escapeHtml(String(route.status).toLowerCase())}">${escapeHtml(decisionLabel(route))}</em>
+  </div>`;
+}
+
+function decisionLabel(route = {}) {
+  const labels = { READY: "LISTO", DEGRADED: "DEGRADADO", OUTBOX: "COLA LOCAL", BLOCKED: "BLOQUEADO" };
+  return labels[route.status] ?? "--";
+}
+
+function communicationStateLabel(transport = {}) {
+  const labels = {
+    AVAILABLE_SIMULATED: "SIMULADO",
+    CONFIGURED_UNOBSERVED: "SIN OBSERVACION",
+    NOT_CONFIGURED: "NO CONFIG.",
+    UNAVAILABLE: "NO DISPONIBLE"
+  };
+  return labels[transport.state] ?? "--";
+}
+
+function metricOrUnknown(value, unit) {
+  return Number.isFinite(Number(value)) ? `${Number(value)} ${unit}` : "SIN TELEMETRIA";
 }
 
 function renderModulesStatus() {
@@ -1775,9 +2430,16 @@ function renderAirFacts() {
     Posicion: telemetry.point ? `${telemetry.point.lat}, ${telemetry.point.lon}, ${telemetry.point.alt} m` : "--",
     Actualizado: telemetry.lastUpdatedAt ?? "--"
   });
-  setText("air-mode-chip", airStatus.realHardwareConnected ? "HARDWARE" : "SIMULADO");
-  setText("air-flight-state", connected);
+  const telemetryState = telemetry.state ?? "OFFLINE";
+  const operationalMapEligible = telemetry.operationalMapEligible === true;
+  setText("air-mode-chip", telemetryState);
+  setText("air-flight-state", `${telemetryState} / ${connected}`);
+  setText("air-source-identity", telemetry.vehicleId ?? "AIR SIN IDENTIDAD");
+  setText("air-source-origin", `${telemetry.source ?? "OFFLINE"} / ${telemetry.adapterId ?? "UNCONFIGURED"}`);
   setText("air-vehicle-id", telemetry.vehicleId ?? "--");
+  setText("air-telemetry-source", telemetry.source ?? "--");
+  setText("air-telemetry-state", telemetryState);
+  setText("air-telemetry-protocol", telemetry.protocol ?? "--");
   setText("air-telemetry-mode", telemetry.mode ?? "--");
   setText("air-battery", telemetry.batteryPercent == null ? "--" : `${telemetry.batteryPercent}%`);
   airEnduranceSnapshot = buildEnduranceSnapshot(endurance);
@@ -1786,6 +2448,11 @@ function renderAirFacts() {
   setText("air-total-clock", formatDuration(endurance.totalRemainingSeconds));
   setText("air-reserve-state", endurance.reserveState ? `${endurance.reserveState} / ${endurance.reservePercent}%` : "--");
   setText("air-altitude", point.alt == null ? "--" : `${point.alt} m`);
+  setText("air-accuracy", telemetry.accuracy == null ? "SIN TELEMETRIA" : `${telemetry.accuracy} m`);
+  setText("air-speed", telemetry.speed == null ? "SIN TELEMETRIA" : `${telemetry.speed} m/s`);
+  setText("air-heading", telemetry.heading == null ? "SIN TELEMETRIA" : `${telemetry.heading} deg`);
+  setText("air-age", formatAgeMs(telemetry.ageMs));
+  setText("air-pnt-state", `${telemetry.pnt?.label ?? "NINGUNA"} / ${telemetry.pnt?.score ?? 0}`);
   setText("air-position", point.lat == null ? "--" : `${point.lat}, ${point.lon}`);
   setText("air-updated", telemetry.lastUpdatedAt ? new Date(telemetry.lastUpdatedAt).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }) : "--");
   setText("air-geofence-state", airStatus.geofence?.id ?? "--");
@@ -1811,6 +2478,9 @@ function renderAirFacts() {
     `<span>${escapeHtml(humanizePolicyStep(family))}</span>`
   ).join("") || '<span>Sin politica</span>');
   setText("air-recommended-action", readiness.recommendedAction ? humanizePolicyStep(readiness.recommendedAction) : "--");
+  setHtml("air-map-evidence", operationalMapEligible
+    ? `<strong>LIVE / POSICION VERIFICADA</strong><span>${escapeHtml(telemetry.vehicleId ?? "AIR")} / ${escapeHtml(telemetry.source ?? "--")}</span>`
+    : `<strong>${escapeHtml(telemetryState)} / OCULTO DEL MAPA OPERATIVO</strong><span>${escapeHtml(telemetry.degradationReason ?? "Se requiere posicion LIVE desde un adaptador autorizado.")}</span>`);
   setHtml("air-readiness-checks", Object.entries(readiness.checks ?? {}).map(([name, ok]) =>
     `<span class="${ok ? "ok" : "bad"}"><strong>${ok ? "OK" : "NO"}</strong>${escapeHtml(humanizePolicyStep(name))}</span>`
   ).join("") || '<span class="bad"><strong>NO</strong>Sin diagnostico</span>');
@@ -1825,6 +2495,12 @@ function formatDuration(seconds) {
   const minutes = Math.floor(safeSeconds / 60);
   const remainingSeconds = safeSeconds % 60;
   return `${String(minutes).padStart(2, "0")}:${String(remainingSeconds).padStart(2, "0")}`;
+}
+
+function formatAgeMs(value) {
+  if (!Number.isFinite(Number(value))) return "--";
+  const seconds = Math.max(0, Math.round(Number(value) / 1000));
+  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 }
 
 function buildEnduranceSnapshot(endurance) {
@@ -1866,16 +2542,103 @@ function renderSessions() {
   `);
 }
 
+function renderConversations() {
+  const conversations = state.chatConversations?.conversations ?? [{ id: "mission", type: "ROOM", label: "Mision general", members: [], messageCount: state.chat?.messages?.length ?? 0 }];
+  if (!conversations.some((conversation) => conversation.id === selectedConversationId)) selectedConversationId = conversations[0]?.id ?? "mission";
+  const visible = conversations.filter((conversation) => !conversationTypeFilter || conversation.type === conversationTypeFilter);
+  setHtml("conversation-list", visible.length ? visible.map((conversation) => `
+    <button class="channel-item ${conversation.id === selectedConversationId ? "is-active" : ""}" type="button" data-conversation-id="${escapeHtml(conversation.id)}">
+      <span class="conversation-kind">${escapeHtml(conversation.type ?? "ROOM")}</span>
+      <strong>${escapeHtml(conversation.label ?? conversation.id)}</strong>
+      <span>${conversation.members?.length ? `${conversation.members.length} miembros` : "Sala operativa abierta"}</span>
+      <small>${conversation.messageCount ?? 0} msg</small>
+    </button>`).join("") : '<div class="item">Sin conversaciones de este tipo.</div>');
+  const active = conversations.find((conversation) => conversation.id === selectedConversationId) ?? conversations[0];
+  setText("conversation-title", `${active?.type ?? "ROOM"}: ${String(active?.label ?? "Mision general").toUpperCase()}`);
+  setText("conversation-meta", active?.members?.length
+    ? `${active.members.length} miembros / persistencia local / ruta automatica.`
+    : "Sala abierta / persistencia local / ruta automatica.");
+}
+
 function renderChat() {
+  const target = document.getElementById("chat-messages");
+  const shouldStickToLatest = !target?.children.length || target.scrollHeight - target.scrollTop - target.clientHeight < 80;
   const messages = (state.chat?.messages ?? [])
-    .filter((message) => !chatKindFilter || message.kind === chatKindFilter);
-  renderItemList("chat-messages", messages, (message) => `
-    <div class="chat-message ${message.priority === "P0_EMERGENCY" ? "urgent" : ""}">
-      <strong>${escapeHtml(message.sender)} / ${escapeHtml(message.kind ?? "TEXT")}</strong>
-      <div>${escapeHtml(message.text)}</div>
-      <small>${escapeHtml(message.channel)} / ${escapeHtml(message.priority ?? "--")} / ${escapeHtml(message.transport ?? "--")} / ${escapeHtml(message.status ?? "--")} / ${escapeHtml(message.createdAt)}</small>
-    </div>
-  `);
+    .filter((message) => (message.conversationId ?? message.channel) === selectedConversationId)
+    .filter((message) => !chatKindFilter || message.kind === chatKindFilter)
+    .filter((message) => !chatSearchQuery || messageSearchText(message).includes(chatSearchQuery));
+  const content = messages.length ? messages.map((message) => {
+    const delivery = message.delivery ?? {};
+    const presentation = messageDeliveryPresentation(message);
+    return `
+      <article class="chat-message delivery-${presentation.key.toLowerCase()} ${message.priority === "P0_EMERGENCY" ? "urgent" : ""}">
+        <div class="message-head"><strong>${escapeHtml(message.sender)} / ${escapeHtml(message.kind ?? "TEXT")}</strong><span class="badge ${presentation.badge}">${escapeHtml(presentation.label)}</span></div>
+        <div class="message-body">${escapeHtml(message.text)}</div>
+        ${message.attachment ? renderAttachmentCard(message.attachment) : ""}
+        ${delivery.degraded ? `<small class="warn-text">LoRa breve confirmado: ${escapeHtml(delivery.transmittedText ?? "--")}</small>` : ""}
+        <div class="message-provenance">
+          <span>${escapeHtml(message.priority ?? "--")}</span>
+          <span>RUTA ${escapeHtml(delivery.primary ?? message.transport ?? "OUTBOX")}</span>
+          <span>ORIGEN ${escapeHtml(message.source ?? "SESION LOCAL")}</span>
+          <time>${escapeHtml(formatTimestamp(message.createdAt))}</time>
+        </div>
+        <div class="receipt-actions">
+          <button type="button" data-message-receipt="RECEIVED" data-message-id="${escapeHtml(message.id)}">Recibido</button>
+          <button type="button" data-message-receipt="READ" data-message-id="${escapeHtml(message.id)}">Leido</button>
+        </div>
+      </article>`;
+  }).join("") : `<div class="chat-empty"><strong>${chatSearchQuery ? "SIN COINCIDENCIAS" : "SIN MENSAJES"}</strong><span>${chatSearchQuery ? "Cambie la busqueda o los filtros." : "El compositor esta listo. El primer envio quedara persistido localmente."}</span></div>`;
+  setHtml("chat-messages", content);
+  if (shouldStickToLatest && target) target.scrollTop = target.scrollHeight;
+  const queued = messages.filter((message) => ["LOCAL_QUEUED", "LOCAL_FILE_QUEUED"].includes(message.delivery?.state)).length;
+  setHtml("message-delivery-strip", `<span>LOCAL-FIRST</span><strong>${queued} EN COLA</strong><span>${state.sync?.centralReady ? "CENTRAL LISTO" : "SIN ACK EXTERNO"}</span>`);
+  renderAttachments();
+  restoreCurrentMessageDraft();
+}
+
+function messageSearchText(message) {
+  return [message.sender, message.text, message.kind, message.attachment?.fileName]
+    .filter(Boolean)
+    .join(" ")
+    .toLocaleLowerCase("es");
+}
+
+function messageDeliveryPresentation(message) {
+  const deliveryState = String(message.delivery?.state ?? message.status ?? "LOCAL").toUpperCase();
+  const outbox = (state.outbox?.outbox ?? []).find((entry) => entry.id === message.delivery?.outboxId || entry.eventId === message.id);
+  const outboxState = String(outbox?.status ?? "").toUpperCase();
+  const hasRead = message.receipts?.some((receipt) => receipt.state === "READ");
+  const hasReceived = message.receipts?.some((receipt) => receipt.state === "RECEIVED");
+  if (hasRead || hasReceived) return { key: "CONFIRMED", label: hasRead ? "LEIDO LOCAL" : "RECIBIDO LOCAL", badge: "ok" };
+  if (outboxState === "DELIVERED" && outbox?.receipt) return { key: "CONFIRMED", label: "CONFIRMADO EXTERNO", badge: "ok" };
+  if (["FAILED", "BLOCKED", "CONFLICT"].includes(outboxState) || deliveryState.includes("FAILED")) return { key: "FAILED", label: "FALLIDO", badge: "bad" };
+  if (outboxState === "RETRY" || deliveryState.includes("RETRY")) return { key: "RETRYING", label: "REINTENTANDO", badge: "warn" };
+  if (deliveryState.includes("FRAGMENT")) return { key: "FRAGMENTING", label: "FRAGMENTANDO", badge: "warn" };
+  if (outboxState === "DELIVERED" || deliveryState.includes("SENT")) return { key: "SENT", label: "ENVIADO", badge: "ok" };
+  if (["PENDING", "RETRY"].includes(outboxState) || deliveryState.includes("QUEUED")) return { key: "QUEUED", label: "EN COLA", badge: "warn" };
+  return { key: "LOCAL", label: "LOCAL", badge: "" };
+}
+
+function renderAttachmentCard(attachment) {
+  const hash = String(attachment.sha256 ?? "");
+  return `<div class="message-attachment">
+    <div><strong>${escapeHtml(attachment.fileName ?? "Archivo")}</strong><small>${formatBytes(attachment.sizeBytes)} · SHA ${escapeHtml(hash.slice(0, 12))}...</small></div>
+    ${attachment.downloadUrl ? `<a class="button secondary" href="${escapeHtml(attachment.downloadUrl)}" download>Descargar</a>` : ""}
+  </div>`;
+}
+
+function renderAttachments() {
+  const attachments = (state.chatAttachments?.attachments ?? [])
+    .filter((attachment) => attachment.conversationId === selectedConversationId);
+  setHtml("attachment-list", attachments.length ? attachments.map((attachment) => `
+    <article class="attachment-row">
+      <div><strong>${escapeHtml(attachment.fileName)}</strong><small>${formatBytes(attachment.sizeBytes)} · ${escapeHtml(attachment.mimeType)}</small></div>
+      <div class="attachment-integrity"><span class="badge ${attachment.status === "COMPLETE" ? "ok" : attachment.status === "QUARANTINED" ? "bad" : "warn"}">${escapeHtml(attachment.status)}</span><code>${escapeHtml(String(attachment.sha256).slice(0, 16))}...</code></div>
+      <progress max="${attachment.chunkCount}" value="${attachment.receivedChunks?.length ?? 0}"></progress>
+      ${attachment.status === "COMPLETE"
+        ? `<a class="button secondary" href="/v1/chat/attachments/${encodeURIComponent(attachment.id)}/content" download>Descargar</a>`
+        : `<button class="button danger" type="button" data-attachment-cancel="${escapeHtml(attachment.id)}">Cancelar</button>`}
+    </article>`).join("") : '<div class="item">Sin adjuntos en esta conversacion.</div>');
 }
 
 function createDemoMapAdapter(mapId) {
@@ -2033,6 +2796,8 @@ function renderOperatorOverlay(map, bounds) {
   const y = (1 - normalizeCoord(locationState.current.lat, bounds.south, bounds.north)) * 100;
   marker.style.left = `${x}%`;
   marker.style.top = `${y}%`;
+  marker.dataset.gpsStatus = locationState.mode;
+  accuracy.dataset.gpsStatus = locationState.mode;
   marker.classList.remove("is-hidden");
   const precision = Math.max(34, Math.min(180, Number(locationState.current.accuracy ?? 35) * 0.9));
   accuracy.style.left = `${x}%`;
@@ -2041,6 +2806,7 @@ function renderOperatorOverlay(map, bounds) {
   accuracy.style.height = `${precision}px`;
   accuracy.classList.remove("is-hidden");
   map.dataset.operatorSource = "browser-gps";
+  map.dataset.gpsStatus = locationState.mode;
 }
 
 function mapBounds(records) {
@@ -2359,17 +3125,220 @@ async function createVideoSession() {
 
 function openVideoOnMap() {
   showView("overview");
-  toast("Vista de mapa abierta para referencia de video demo");
+  toast(state.media?.operationalSource?.mapEligible
+    ? "Camara operativa abierta en mapa"
+    : "No hay camara operativa con posicion verificable");
 }
 
 async function verifyVideoLink() {
-  await refresh();
-  toast("Enlace de video reverificado con estado local");
+  await runUiActionOnce("video-health", ["video-reconnect"], async () => {
+    const response = await postJson(endpoints.mediaHealth, {});
+    if (response?.sources) {
+      state.media = { ...state.media, ...response };
+      renderVideoStatus();
+    }
+    toast(response?.operationalSource
+      ? "Fuente de video operativa verificada"
+      : "Sin fuente real: demo aislado y media bloqueada");
+  });
 }
 
 function focusChat() {
-  document.querySelector("#chat-form input[name='text']").focus();
-  toast("Chat listo para escribir");
+  const creator = document.getElementById("conversation-create");
+  creator.open = !creator.open;
+  (creator.open ? creator.querySelector("input[name='label']") : document.getElementById("message-input"))?.focus();
+  toast(creator.open ? "Editor de conversacion abierto" : "Chat listo para escribir");
+}
+
+function selectConversation(event) {
+  const button = event.target.closest("[data-conversation-id]");
+  if (!button) return;
+  saveCurrentMessageDraft();
+  selectedConversationId = button.dataset.conversationId;
+  renderConversations();
+  renderChat();
+  setMessagePane("timeline");
+}
+
+function setMessagePane(pane) {
+  const normalized = ["conversations", "timeline", "comms"].includes(pane) ? pane : "timeline";
+  const view = document.getElementById("view-operations");
+  if (view) view.dataset.messagePane = normalized;
+  document.querySelectorAll("[data-message-pane-target]").forEach((button) => {
+    button.classList.toggle("is-active", button.dataset.messagePaneTarget === normalized);
+  });
+}
+
+function toggleComposerTool(id) {
+  const tool = document.getElementById(id);
+  if (!tool) return;
+  const nextOpen = !tool.open;
+  document.querySelectorAll(".composer-dock details[open]").forEach((candidate) => {
+    if (candidate !== tool) candidate.removeAttribute("open");
+  });
+  tool.open = nextOpen;
+  if (id === "touch-keyboard" && nextOpen) document.getElementById("message-input")?.focus();
+}
+
+function messageDraftKey() {
+  return `trilynk.message-draft.${selectedConversationId}`;
+}
+
+function saveCurrentMessageDraft() {
+  const input = document.getElementById("message-input");
+  if (!input) return;
+  try {
+    if (input.value) sessionStorage.setItem(messageDraftKey(), input.value);
+    else sessionStorage.removeItem(messageDraftKey());
+  } catch {
+    // Session storage can be unavailable in hardened browser modes.
+  }
+}
+
+function restoreCurrentMessageDraft() {
+  const input = document.getElementById("message-input");
+  if (!input || input === document.activeElement || input.value) return;
+  try {
+    input.value = sessionStorage.getItem(messageDraftKey()) ?? "";
+  } catch {
+    input.value = "";
+  }
+}
+
+function clearCurrentMessageDraft() {
+  try {
+    sessionStorage.removeItem(messageDraftKey());
+  } catch {
+    // The sent message is already persisted by the backend.
+  }
+}
+
+async function createConversation(event) {
+  event.preventDefault();
+  const form = new FormData(event.currentTarget);
+  const type = String(form.get("type") ?? "ROOM");
+  const members = String(form.get("members") ?? "").split(",").map((value) => value.trim()).filter(Boolean);
+  const response = await postJson(endpoints.chatConversations, { type, label: form.get("label"), members });
+  if (!response.ok || !response.conversation) {
+    toast(`Conversacion rechazada: ${response.error ?? "error local"}`);
+    return;
+  }
+  selectedConversationId = response.conversation.id;
+  event.currentTarget.reset();
+  document.getElementById("conversation-create").open = false;
+  toast(`${type} creado y persistido`);
+  await refresh();
+}
+
+async function recordMessageReceipt(event) {
+  const button = event.target.closest("[data-message-receipt]");
+  if (!button) return;
+  const response = await postJson(`/v1/chat/messages/${encodeURIComponent(button.dataset.messageId)}/receipts`, { state: button.dataset.messageReceipt });
+  toast(response.ok ? `Estado ${button.dataset.messageReceipt.toLowerCase()} registrado` : `No se pudo registrar: ${response.error}`);
+  if (response.ok) await refresh();
+}
+
+async function uploadSecureAttachment(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector("button[type='submit']");
+  const file = form.elements.file.files?.[0];
+  if (!file) return toast("Seleccione un archivo");
+  if (file.size < 1 || file.size > ATTACHMENT_MAX_BYTES) return toast("El archivo debe medir entre 1 byte y 50 MB");
+  button.disabled = true;
+  try {
+    setAttachmentProgress(`Calculando SHA-256 de ${file.name}...`, 0);
+    const wholeBuffer = await file.arrayBuffer();
+    const fileSha256 = await sha256Hex(wholeBuffer);
+    const mimeType = inferAttachmentMime(file);
+    const conversationKey = selectedConversationId.replace(/[^a-zA-Z0-9._:@-]/g, "-").slice(0, 24);
+    const init = await postJson(endpoints.chatAttachments, {
+      conversationId: selectedConversationId,
+      fileName: file.name,
+      mimeType,
+      sizeBytes: file.size,
+      sha256: fileSha256,
+      chunkSize: ATTACHMENT_CHUNK_BYTES,
+      caption: new FormData(form).get("caption"),
+      requestedTransport: "AUTO",
+      idempotencyKey: `file-${fileSha256.slice(0, 32)}-${conversationKey}`
+    });
+    if (!init.ok || !init.attachment) throw new Error(init.error ?? "attachment_initialization_failed");
+    const attachment = init.attachment;
+    const received = new Set(attachment.receivedChunks ?? []);
+    for (let index = 0; index < attachment.chunkCount; index += 1) {
+      if (received.has(index)) continue;
+      const start = index * attachment.chunkSize;
+      const chunkBuffer = await file.slice(start, Math.min(start + attachment.chunkSize, file.size)).arrayBuffer();
+      const chunkSha256 = await sha256Hex(chunkBuffer);
+      const uploaded = await postJson(`${endpoints.chatAttachments}/${encodeURIComponent(attachment.id)}/chunks/${index}`, {
+        dataBase64: bytesToBase64(new Uint8Array(chunkBuffer)),
+        sha256: chunkSha256
+      });
+      if (!uploaded.ok) throw new Error(uploaded.error ?? `chunk_${index}_failed`);
+      setAttachmentProgress(`Fragmento ${index + 1}/${attachment.chunkCount} verificado`, (index + 1) / attachment.chunkCount);
+    }
+    const completed = await postJson(`${endpoints.chatAttachments}/${encodeURIComponent(attachment.id)}/complete`, {});
+    if (!completed.ok) throw new Error(completed.error ?? "attachment_completion_failed");
+    setAttachmentProgress(`INTEGRIDAD OK · SHA-256 ${fileSha256.slice(0, 16)}...`, 1);
+    form.reset();
+    toast(completed.duplicate ? "Adjunto ya verificado; duplicado suprimido" : "Adjunto verificado y guardado en cola IP");
+    await refresh();
+  } catch (error) {
+    setAttachmentProgress(`TRANSFERENCIA DETENIDA · ${humanizeAttachmentError(error.message)}`, null, true);
+    toast(`Adjunto no completado: ${humanizeAttachmentError(error.message)}`);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function handleAttachmentAction(event) {
+  const button = event.target.closest("[data-attachment-cancel]");
+  if (!button) return;
+  const result = await postJson(`${endpoints.chatAttachments}/${encodeURIComponent(button.dataset.attachmentCancel)}/cancel`, {});
+  toast(result.ok ? "Transferencia incompleta cancelada" : `No se pudo cancelar: ${result.error}`);
+  if (result.ok) await refresh();
+}
+
+function setAttachmentProgress(label, fraction = null, failed = false) {
+  const target = document.getElementById("attachment-progress");
+  target.classList.toggle("is-failed", failed);
+  target.innerHTML = `<span>${escapeHtml(label)}</span>${fraction === null ? "" : `<progress max="1" value="${fraction}"></progress>`}`;
+}
+
+async function sha256Hex(buffer) {
+  if (!globalThis.crypto?.subtle) throw new Error("sha256_not_supported");
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", buffer);
+  return [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+function bytesToBase64(bytes) {
+  let binary = "";
+  const block = 8192;
+  for (let offset = 0; offset < bytes.length; offset += block) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + block));
+  }
+  return btoa(binary);
+}
+
+function inferAttachmentMime(file) {
+  if (file.type) return file.type.toLowerCase();
+  const extension = file.name.split(".").pop()?.toLowerCase();
+  return ({ csv: "text/plain", log: "text/plain", txt: "text/plain", geojson: "application/geo+json", json: "application/geo+json", gpx: "application/gpx+xml", zip: "application/zip" })[extension] ?? "application/octet-stream";
+}
+
+function humanizeAttachmentError(error) {
+  return ({
+    files_forbidden_over_lora: "LoRa no admite archivos",
+    attachment_type_not_allowed: "tipo de archivo no permitido",
+    attachment_extension_mismatch: "extension y tipo no coinciden",
+    attachment_size_out_of_range: "tamano fuera del limite",
+    chunk_sha256_mismatch: "fallo SHA-256 de fragmento",
+    assembled_sha256_mismatch: "fallo SHA-256 final",
+    attachment_chunks_missing: "faltan fragmentos",
+    insufficient_attachment_storage: "almacenamiento local insuficiente",
+    sha256_not_supported: "SHA-256 no disponible en este contexto"
+  })[error] ?? error;
 }
 
 function handleTouchKeyboard(button) {
@@ -2387,6 +3356,7 @@ function handleTouchKeyboard(button) {
   } else if (key) {
     input.value += key;
   }
+  saveCurrentMessageDraft();
   input.focus();
 }
 
@@ -2394,7 +3364,8 @@ async function sendQuickText() {
   await postJson("/v1/chat/messages", {
     sender: operatorId(),
     text: "Mensaje rapido: estado operativo confirmado",
-    channel: "mission",
+    conversationId: selectedConversationId,
+    idempotencyKey: createClientMessageKey(),
     kind: "TEXT",
     priority: "P2_OPERATIONAL",
     transport: "HALOW_IP"
@@ -2411,17 +3382,30 @@ async function sendChatMessage(event) {
     toast("Escribi un mensaje antes de enviar");
     return;
   }
-  await postJson("/v1/chat/messages", {
+  const response = await postJson("/v1/chat/messages", {
     sender: operatorId(),
     text,
-    channel: "mission",
+    conversationId: selectedConversationId,
+    idempotencyKey: createClientMessageKey(),
     kind: "TEXT",
     priority: form.get("priority"),
-    transport: "HALOW_IP"
+    allowBriefFallback: form.get("allowBriefFallback") === "on"
   });
+  if (!response.accepted) {
+    toast(response.error === "lora_brief_fallback_confirmation_required"
+      ? "LoRa requiere confirmar mensaje breve"
+      : `Mensaje rechazado: ${response.error ?? "ruta no disponible"}`);
+    return;
+  }
   event.currentTarget.reset();
-  toast("Mensaje enviado");
+  clearCurrentMessageDraft();
+  toast(response.duplicate ? "Duplicado suprimido" : "Mensaje guardado y encolado");
   await refresh();
+}
+
+function createClientMessageKey() {
+  const random = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return `msg-${random}`;
 }
 
 async function addMissionRecord(event) {
@@ -2447,7 +3431,7 @@ async function activateGpsReal() {
     locationState.permission = "NO SOPORTADO";
     locationState.source = "unavailable";
     locationState.lastError = "navigator.geolocation ausente";
-    await auditLocation("gps_not_supported", { reason: "navigator.geolocation ausente" });
+    queueLocationAudit("gps_not_supported", { reason: "navigator.geolocation ausente" });
     renderLocationStatus();
     toast("GPS del navegador no disponible en este equipo");
     return;
@@ -2456,14 +3440,28 @@ async function activateGpsReal() {
     locationState.mode = gpsStatusAfterEvent(locationState.mode, "INSECURE");
     locationState.permission = "BLOQUEADO";
     locationState.lastError = "contexto no seguro";
-    await auditLocation("gps_insecure_context", { reason: "window.isSecureContext=false" });
+    queueLocationAudit("gps_insecure_context", { reason: "window.isSecureContext=false" });
     renderLocationStatus();
     toast("GPS bloqueado: el navegador exige contexto seguro. Usa http://127.0.0.1 o HTTPS.");
     return;
   }
+  if (locationState.watchId != null && isFreshGpsSample(locationState.current)) {
+    toast("GPS real ya esta activo");
+    return;
+  }
+  locationState.activationId += 1;
+  const activationId = locationState.activationId;
+  clearGpsAcquisitionTimers();
+  if (locationState.watchId != null) {
+    navigator.geolocation.clearWatch(locationState.watchId);
+    locationState.watchId = null;
+  }
   locationState.mode = gpsStatusAfterEvent(locationState.mode, "ACTIVATE");
   locationState.source = "browser-gps";
   locationState.lastError = "esperando lectura del navegador";
+  locationState.consecutiveErrors = 0;
+  locationState.quality = "ADQUIRIENDO";
+  locationState.confidence = "NINGUNA";
   renderLocationStatus();
   await updateGeoPermission();
   if (locationState.permission === "DENIED") {
@@ -2473,21 +3471,45 @@ async function activateGpsReal() {
     return;
   }
   locationState.mode = gpsStatusAfterEvent(locationState.mode, "PERMISSION_GRANTED");
-  if (locationState.watchId != null) {
-    toast("GPS real ya esta activo");
-    return;
-  }
-  navigator.geolocation.getCurrentPosition(handleGpsPosition, handleGpsError, {
+  const acceptPosition = (position) => {
+    if (activationId !== locationState.activationId) return;
+    handleGpsPosition(position);
+  };
+  const acceptError = (channel) => (error) => {
+    if (activationId !== locationState.activationId) return;
+    handleGpsError(error, { channel });
+  };
+  locationState.watchId = navigator.geolocation.watchPosition(acceptPosition, acceptError("seguimiento"), {
     enableHighAccuracy: true,
-    maximumAge: 0,
-    timeout: 12000
+    maximumAge: 5000,
+    timeout: 20000
   });
-  await auditLocation("gps_activation_requested", { permission: locationState.permission });
-  locationState.watchId = navigator.geolocation.watchPosition(handleGpsPosition, handleGpsError, {
+  navigator.geolocation.getCurrentPosition(acceptPosition, acceptError("lectura precisa"), {
     enableHighAccuracy: true,
-    maximumAge: 3000,
-    timeout: 10000
+    maximumAge: 5000,
+    timeout: 15000
   });
+  locationState.fallbackTimer = window.setTimeout(() => {
+    if (activationId !== locationState.activationId || isFreshGpsSample(locationState.current)) return;
+    locationState.lastError = "reintentando con precision equilibrada";
+    renderLocationStatus();
+    navigator.geolocation.getCurrentPosition(acceptPosition, acceptError("lectura equilibrada"), {
+      enableHighAccuracy: false,
+      maximumAge: 30000,
+      timeout: 15000
+    });
+  }, 8000);
+  locationState.acquisitionTimer = window.setTimeout(() => {
+    if (activationId !== locationState.activationId || isFreshGpsSample(locationState.current)) return;
+    locationState.mode = locationState.current ? evaluateGpsHealth(locationState.current).status : GPS_STATUS.ERROR;
+    locationState.quality = locationState.current ? evaluateGpsHealth(locationState.current).quality : "SIN LECTURA";
+    locationState.confidence = locationState.current ? evaluateGpsHealth(locationState.current).confidence : "NINGUNA";
+    locationState.lastError = "sin lectura GPS nueva luego de 30 s; revise ubicacion del sistema";
+    queueLocationAudit("gps_acquisition_timeout", { reason: locationState.lastError });
+    renderLocationStatus();
+    toast("GPS sin lectura nueva. Abra Diagnostico y revise el servicio de ubicacion.");
+  }, 30000);
+  queueLocationAudit("gps_activation_requested", { permission: locationState.permission });
   toast("GPS real solicitado. Autoriza ubicacion si el navegador lo pide.");
 }
 
@@ -2497,28 +3519,54 @@ async function updateGeoPermission() {
     return;
   }
   try {
-    const result = await navigator.permissions.query({ name: "geolocation" });
-    locationState.permission = result.state.toUpperCase();
+    const result = await Promise.race([
+      navigator.permissions.query({ name: "geolocation" }),
+      new Promise((resolve) => window.setTimeout(() => resolve(null), 1500))
+    ]);
+    locationState.permission = result?.state ? result.state.toUpperCase() : "CONSULTA LENTA";
   } catch {
     locationState.permission = "PENDIENTE";
   }
 }
 
 function handleGpsPosition(position) {
-  locationState.mode = gpsStatusAfterEvent(locationState.mode, "POSITION");
+  clearGpsAcquisitionTimers();
+  const previousMode = locationState.mode;
+  const previousCoverage = locationState.coverage;
+  let observation;
+  try {
+    observation = buildGpsObservation(position, locationState.current);
+  } catch (error) {
+    handleGpsError({ code: 2, POSITION_UNAVAILABLE: 2, PERMISSION_DENIED: 1, TIMEOUT: 3, message: error.message });
+    return;
+  }
+  locationState.mode = observation.operationalStatus;
   locationState.permission = "GRANTED";
   locationState.source = "browser-gps";
   locationState.lastError = "--";
-  locationState.current = {
-    lat: position.coords.latitude,
-    lon: position.coords.longitude,
-    accuracy: position.coords.accuracy,
-    altitude: position.coords.altitude,
-    heading: position.coords.heading,
-    speed: position.coords.speed,
-    timestamp: new Date(position.timestamp).toISOString(),
-    source: "browser-gps"
+  locationState.current = observation;
+  locationState.quality = observation.quality;
+  locationState.confidence = observation.confidence;
+  locationState.consecutiveErrors = 0;
+  locationState.movement = {
+    distanceMeters: observation.distanceMeters,
+    totalDistanceMeters: locationState.movement.totalDistanceMeters + (observation.moved && !observation.suspect ? observation.distanceMeters : 0),
+    speed: observation.speed,
+    heading: observation.heading,
+    moved: observation.moved
   };
+  locationState.coverage = evaluateCoverage(observation, activeMapBounds());
+  if ([GPS_STATUS.STALE, GPS_STATUS.LOST, GPS_STATUS.ERROR].includes(previousMode)) {
+    queueLocationAudit("gps_signal_recovered", { previousMode, accuracy: observation.accuracy });
+  } else if (previousMode !== locationState.mode) {
+    queueLocationAudit("gps_quality_changed", { previousMode, quality: observation.quality, accuracy: observation.accuracy });
+  }
+  if (previousCoverage.inside !== locationState.coverage.inside && locationState.coverage.inside != null) {
+    queueLocationAudit(locationState.coverage.inside ? "gps_coverage_entered" : "gps_coverage_exited", {
+      distanceKm: locationState.coverage.distanceKm,
+      map: state.maps?.activeMap?.name ?? "none"
+    });
+  }
   renderLocationStatus();
   mapAdapter.render(state.mission?.records ?? []);
   offlineMap.updateOperator(locationState.current);
@@ -2534,15 +3582,38 @@ function handleGpsPosition(position) {
   }
 }
 
-async function handleGpsError(error) {
-  locationState.mode = gpsStatusAfterEvent(locationState.mode, error.code === error.PERMISSION_DENIED ? "PERMISSION_DENIED" : "FAILURE");
-  locationState.source = "unavailable";
+function handleGpsError(error, { channel = "geolocalizacion" } = {}) {
+  const denied = error.code === error.PERMISSION_DENIED;
+  locationState.consecutiveErrors += 1;
+  if (denied) {
+    clearGpsAcquisitionTimers();
+    locationState.mode = gpsStatusAfterEvent(locationState.mode, "PERMISSION_DENIED");
+    locationState.source = "unavailable";
+    if (locationState.watchId != null) navigator.geolocation.clearWatch(locationState.watchId);
+    locationState.watchId = null;
+  } else if (!locationState.current) {
+    locationState.mode = locationState.acquisitionTimer == null
+      ? gpsStatusAfterEvent(locationState.mode, "FAILURE")
+      : GPS_STATUS.ACQUIRING;
+  } else {
+    const health = evaluateGpsHealth(locationState.current);
+    locationState.mode = health.status;
+    locationState.quality = health.quality;
+    locationState.confidence = health.confidence;
+  }
   locationState.permission = error.code === error.PERMISSION_DENIED ? "DENIED" : locationState.permission;
-  locationState.lastError = gpsErrorLabel(error);
-  const event = error.code === error.PERMISSION_DENIED ? "gps_permission_denied" : "gps_error";
-  await auditLocation(event, { reason: error.message, permission: locationState.permission });
+  locationState.lastError = `${channel}: ${gpsErrorLabel(error)}`;
+  const event = denied ? "gps_permission_denied" : "gps_signal_error";
+  queueLocationAudit(event, { reason: locationState.lastError, permission: locationState.permission });
   renderLocationStatus();
-  toast(error.code === error.PERMISSION_DENIED ? "Permiso GPS denegado" : `No se pudo obtener GPS real: ${locationState.lastError}`);
+  if (denied) toast("Permiso GPS denegado");
+}
+
+function clearGpsAcquisitionTimers() {
+  if (locationState.acquisitionTimer != null) window.clearTimeout(locationState.acquisitionTimer);
+  if (locationState.fallbackTimer != null) window.clearTimeout(locationState.fallbackTimer);
+  locationState.acquisitionTimer = null;
+  locationState.fallbackTimer = null;
 }
 
 async function diagnoseGps() {
@@ -2557,7 +3628,7 @@ async function diagnoseGps() {
     `error=${locationState.lastError}`
   ].join(" / ");
   locationState.lastError = details;
-  await auditLocation("gps_diagnostic_requested", { reason: details });
+  queueLocationAudit("gps_diagnostic_requested", { reason: details });
   renderLocationStatus();
   toast(details);
 }
@@ -2620,18 +3691,36 @@ function suspendGpsFollowByUser() {
 }
 
 function refreshGpsFreshness() {
-  if (locationState.mode === GPS_STATUS.TRACKING && !isFreshGpsSample(locationState.current)) {
-    locationState.mode = gpsStatusAfterEvent(locationState.mode, "SAMPLE_STALE");
+  if (!locationState.current || ![GPS_STATUS.TRACKING, GPS_STATUS.DEGRADED, GPS_STATUS.STALE, GPS_STATUS.LOST].includes(locationState.mode)) return;
+  const health = evaluateGpsHealth(locationState.current);
+  const previousMode = locationState.mode;
+  locationState.mode = health.status;
+  locationState.quality = health.quality;
+  locationState.confidence = health.confidence;
+  if ([GPS_STATUS.STALE, GPS_STATUS.LOST].includes(locationState.mode)) {
     locationState.follow = false;
     locationState.cameraMode = CAMERA_MODE.LIBRE;
-    locationState.lastError = "muestra GPS vencida";
-    renderLocationStatus();
+    locationState.lastError = locationState.mode === GPS_STATUS.LOST
+      ? `sin lectura GPS por ${GPS_THRESHOLDS.lostAfterMs / 1000} s o mas`
+      : "muestra GPS obsoleta";
   }
+  if (previousMode !== locationState.mode) {
+    const event = locationState.mode === GPS_STATUS.LOST ? "gps_signal_lost" : locationState.mode === GPS_STATUS.STALE ? "gps_sample_stale" : "gps_quality_changed";
+    queueLocationAudit(event, { previousMode, ageMs: health.ageMs });
+  }
+  locationState.current.operationalStatus = locationState.mode;
+  offlineMap.updateOperator(locationState.current);
+  planOfflineMap.updateOperator(locationState.current);
+  renderLocationStatus();
 }
 
 async function registerCurrentGps() {
   if (!locationState.current) {
     toast("Activa GPS real antes de registrar punto");
+    return;
+  }
+  if ([GPS_STATUS.STALE, GPS_STATUS.LOST].includes(locationState.mode)) {
+    toast("Registro bloqueado: la ultima ubicacion GPS esta obsoleta o perdida");
     return;
   }
   const response = await postJson(endpoints.locationRecord, {
@@ -2654,8 +3743,22 @@ async function auditLocation(event, extra = {}) {
     mode: locationState.mode,
     source: locationState.source,
     permission: locationState.permission,
+    observedAt: locationState.current?.timestamp ?? null,
+    ageMs: locationState.current ? sampleAgeMs(locationState.current) : null,
+    lat: locationState.current?.lat ?? null,
+    lon: locationState.current?.lon ?? null,
+    accuracy: locationState.current?.accuracy ?? null,
+    quality: locationState.quality,
+    confidence: locationState.confidence,
+    coverage: locationState.coverage.status,
     ...extra
   });
+}
+
+function queueLocationAudit(event, extra = {}) {
+  if (locationState.lastTransition === `${event}:${locationState.mode}:${locationState.coverage.status}`) return;
+  locationState.lastTransition = `${event}:${locationState.mode}:${locationState.coverage.status}`;
+  void auditLocation(event, extra).catch((error) => console.warn("TRILYNK GPS audit deferred", error));
 }
 
 async function auditMapEvent(event, extra = {}) {
@@ -2755,6 +3858,22 @@ async function testForbiddenAirCommand() {
   await refresh();
 }
 
+async function setSimulatedAirLink(connected) {
+  await runUiActionOnce("air-link-transition", ["air-link-loss", "air-link-reconnect"], async () => {
+    const response = await postJson("/v1/air/commands", {
+      type: "SET_SIMULATED_LINK",
+      mode: "SIMULATED",
+      confirmation: true,
+      connected,
+      reason: connected ? "Reconexión controlada de banco demo" : "Perdida controlada de enlace demo"
+    });
+    toast(response.accepted
+      ? connected ? "Enlace demo reconectado" : "Enlace demo perdido y auditado"
+      : `Cambio de enlace rechazado: ${response.auditEntry?.reason ?? response.error}`);
+    await refresh();
+  });
+}
+
 async function postJson(url, body, { method = "POST" } = {}) {
   try {
     const response = await fetch(url, {
@@ -2788,8 +3907,9 @@ async function postJson(url, body, { method = "POST" } = {}) {
 
 async function login(event) {
   event.preventDefault();
-  const form = new FormData(event.currentTarget);
-  const button = event.currentTarget.querySelector("button[type='submit']");
+  const formElement = event.currentTarget;
+  const form = new FormData(formElement);
+  const button = formElement.querySelector("button[type='submit']");
   button.disabled = true;
   button.textContent = "Verificando...";
   try {
@@ -2809,7 +3929,7 @@ async function login(event) {
       return;
     }
     setSession(body.session);
-    event.currentTarget.reset();
+    formElement.reset();
     hideLogin();
     setLoginStatus("");
     toast("Sesion iniciada");
@@ -2836,7 +3956,7 @@ function setLoginStatus(message) {
   if (target) target.textContent = message;
 }
 
-function createOfflineMapGuard({ containerId = "offline-map-layer", onMapClick = null, onUserPan = null } = {}) {
+function createOfflineMapGuard({ containerId = "offline-map-layer", onMapClick = null, onUserPan = null, onEntitySelect = null, onFeatureInspect = null } = {}) {
   let runtime = null;
   let importFailure = "";
   let importAttempt = 0;
@@ -2854,7 +3974,9 @@ function createOfflineMapGuard({ containerId = "offline-map-layer", onMapClick =
           containerId,
           onEvent: auditMapEvent,
           onMapClick,
-          onUserPan
+          onUserPan,
+          onEntitySelect,
+          onFeatureInspect
         });
         importFailure = "";
         lastImportFailureAt = 0;
@@ -2891,11 +4013,26 @@ function createOfflineMapGuard({ containerId = "offline-map-layer", onMapClick =
     renderPlan(plan, options) {
       runtime?.renderPlan(plan, options);
     },
+    renderEntities(entities, options) {
+      runtime?.renderEntities(entities, options);
+    },
     fitPlan(plan) {
       return runtime?.fitPlan(plan) ?? false;
     },
     setPlanLayerVisibility(layer, visible) {
       return runtime?.setPlanLayerVisibility(layer, visible) ?? false;
+    },
+    setCartographyLayerVisibility(group, visible) {
+      return runtime?.setCartographyLayerVisibility(group, visible) ?? false;
+    },
+    setLabelDensity(value) {
+      return runtime?.setLabelDensity(value) ?? "MEDIA";
+    },
+    searchLocal(query, limit) {
+      return runtime?.searchLocal(query, limit) ?? [];
+    },
+    focusSearchResult(result) {
+      return runtime?.focusSearchResult(result) ?? false;
     },
     isActive() {
       return runtime?.isActive() ?? false;
@@ -2940,12 +4077,20 @@ function clearSession() {
   currentSession = null;
   csrfToken = "";
   state = {};
+  selectedEntityId = null;
   serverMapDiagnostics = null;
   offlineMap.destroy();
   planOfflineMap.destroy();
   if (locationState.watchId != null && navigator.geolocation) navigator.geolocation.clearWatch(locationState.watchId);
+  clearGpsAcquisitionTimers();
+  locationState.activationId += 1;
   locationState.watchId = null;
   locationState.mode = GPS_STATUS.OFF;
+  locationState.current = null;
+  locationState.quality = "SIN MUESTRA";
+  locationState.confidence = "NINGUNA";
+  locationState.coverage = { status: "SIN COBERTURA CONFIGURADA", inside: null, distanceKm: null };
+  locationState.movement = { distanceMeters: 0, totalDistanceMeters: 0, speed: null, heading: null, moved: false };
   if (refreshTimer) {
     clearInterval(refreshTimer);
     refreshTimer = null;
@@ -3259,10 +4404,12 @@ function showView(name) {
   document.getElementById("view-title").textContent = title[0];
   document.getElementById("view-subtitle").textContent = title[1];
   if (name !== "operations") {
+    saveCurrentMessageDraft();
     document.querySelectorAll(".touch-keyboard[open]").forEach((keyboard) => {
       keyboard.removeAttribute("open");
     });
   }
+  if (name === "operations") setMessagePane("timeline");
   if (name === "plan" && currentSession) {
     requestAnimationFrame(() => syncPlanOfflineMap());
   }

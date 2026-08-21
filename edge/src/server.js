@@ -1,7 +1,7 @@
 import { config } from "./config.js";
 import { AirSimulator } from "./air-simulator.js";
 import { LocalAuthService } from "./auth.js";
-import { PersistentChatStore } from "./chat-store.js";
+import { PersistentMessagingStore } from "./messaging-store.js";
 import { createApp } from "./http.js";
 import { PersistentMediaSessionStore } from "./media-store.js";
 import { SecurityAuditLog } from "./security-audit.js";
@@ -15,6 +15,8 @@ import { OfflineSyncService } from "./offline-sync.js";
 import { FieldValidationStore } from "./field-validation-store.js";
 import { ReleaseReadinessStore } from "./release-readiness.js";
 import { DeploymentDrillStore } from "./deployment-drill-store.js";
+import { SecureAttachmentStore } from "./attachment-store.js";
+import { OperationalEntityStore } from "./operational-entity-store.js";
 
 const store = new JsonlStore(config.dataDir);
 await store.init();
@@ -37,10 +39,14 @@ const missionPlanStore = new MissionPlanStore({
   filePath: `${config.dataDir}/mission/plan.json`
 });
 await missionPlanStore.init();
-const chatStore = new PersistentChatStore({
+const chatStore = new PersistentMessagingStore({
   filePath: `${config.dataDir}/operations/chat.jsonl`
 });
 await chatStore.init();
+const attachmentStore = new SecureAttachmentStore({ rootDir: config.attachmentsDir });
+await attachmentStore.init();
+const operationalEntityStore = new OperationalEntityStore({ filePath: config.operationalEntitiesFile });
+await operationalEntityStore.init();
 const missionStore = new PersistentMissionStore({
   filePath: `${config.dataDir}/operations/mission-records.jsonl`
 });
@@ -87,6 +93,8 @@ const server = createApp({
   missionConfigStore,
   missionPlanStore,
   chatStore,
+  attachmentStore,
+  operationalEntityStore,
   missionStore,
   mediaStore,
   airSimulator,
@@ -95,7 +103,15 @@ const server = createApp({
   releaseReadinessStore,
   recoveryDir: `${config.dataDir}/recovery`,
   releaseSignatureConfigured: config.releaseSignatureConfigured,
+  backhaulConfigured: Boolean(
+    config.takGateway.endpoint &&
+    config.takGateway.clientCertPath &&
+    config.takGateway.clientKeyPath &&
+    config.takGateway.caCertPath
+  ),
   deploymentDrillStore,
+  mapsDir: config.mapsDir,
+  operationExportDir: config.operationExportDir,
   authRequired: true
 });
 

@@ -8,6 +8,10 @@ export const config = {
   port: Number.parseInt(process.env.TRILYNK_CORE_PORT ?? "8787", 10),
   dataDir: process.env.TRILYNK_CORE_DATA_DIR ?? path.join(root, "data"),
   publicDir: process.env.TRILYNK_CORE_PUBLIC_DIR ?? path.join(root, "public"),
+  mapsDir: process.env.TRILYNK_MAPS_DIR ?? path.join(root, "data", "maps"),
+  operationExportDir: process.env.TRILYNK_EXPORT_DIR ?? path.join(root, "data", "exports"),
+  attachmentsDir: process.env.TRILYNK_ATTACHMENTS_DIR ?? path.join(root, "data", "operations", "attachments"),
+  operationalEntitiesFile: process.env.TRILYNK_ENTITIES_FILE ?? path.join(root, "data", "operations", "operational-entities.json"),
   maxBodyBytes: 32 * 1024,
   releaseSignatureConfigured: process.env.TRILYNK_RELEASE_SIGNATURE_CONFIGURED === "true",
   takGateway: {

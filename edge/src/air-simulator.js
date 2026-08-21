@@ -2,6 +2,7 @@ import { AIR_COMMAND, AIR_MODE, AIR_OPERATION_POLICY, evaluateAirReadiness, vali
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { airEntityProjection, normalizeAirTelemetry } from "./air-telemetry-domain.js";
 
 export const DEFAULT_GEOFENCE = Object.freeze({
   id: "ba-training-box",
@@ -23,12 +24,22 @@ export class AirSimulator {
     this.telemetry = {
       vehicleId,
       mode: AIR_MODE.SIMULATED,
+      source: "SIMULATION",
+      adapterId: "trilynk-air-simulator-v1",
+      protocol: "NONE",
       connected: true,
       armed: false,
       point: home,
+      accuracy: null,
+      heading: null,
+      speed: null,
+      verticalSpeed: null,
       batteryPercent: 100,
+      pnt: { score: 0, label: "NINGUNA", pntStatus: "SIMULATED" },
+      link: { state: "SIMULATED", transport: "LOCAL", lastConfirmedAt: null },
       lastUpdatedAt: new Date().toISOString()
     };
+    this.track = [trackPoint(this.telemetry)];
     this.audit = [];
   }
 
@@ -38,6 +49,7 @@ export class AirSimulator {
     try {
       const stored = JSON.parse(await fs.readFile(this.filePath, "utf8"));
       this.telemetry = stored.telemetry ?? this.telemetry;
+      this.track = Array.isArray(stored.track) ? stored.track.slice(-120) : [trackPoint(this.telemetry)];
       this.audit = Array.isArray(stored.audit) ? stored.audit : [];
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
@@ -46,6 +58,7 @@ export class AirSimulator {
   }
 
   status() {
+    const telemetry = this.currentTelemetry();
     return {
       vehicleId: this.vehicleId,
       mode: AIR_MODE.SIMULATED,
@@ -53,16 +66,19 @@ export class AirSimulator {
       allowedCommands: Object.values(AIR_COMMAND),
       policy: AIR_OPERATION_POLICY,
       readiness: evaluateAirReadiness({
-        telemetry: this.telemetry,
+        telemetry,
         geofence: this.geofence,
         policy: AIR_OPERATION_POLICY
       }),
-      geofence: this.geofence
+      geofence: this.geofence,
+      telemetryState: telemetry.state,
+      entityProjection: airEntityProjection(telemetry),
+      adapters: [{ id: "trilynk-air-simulator-v1", vendor: "GENERIC", source: "SIMULATION", state: "DEMO", authorizedForRealControl: false }]
     };
   }
 
   currentTelemetry() {
-    return this.telemetry;
+    return { ...normalizeAirTelemetry(this.telemetry), track: [...this.track] };
   }
 
   handleCommand(command, now = new Date().toISOString()) {
@@ -93,6 +109,15 @@ export class AirSimulator {
         batteryPercent: Math.max(0, this.telemetry.batteryPercent - 1),
         lastUpdatedAt: now
       };
+      this.track = [...this.track, trackPoint(this.telemetry)].slice(-120);
+    }
+    if (command.type === AIR_COMMAND.SET_SIMULATED_LINK) {
+      this.telemetry = {
+        ...this.telemetry,
+        connected: command.connected,
+        link: { ...this.telemetry.link, state: command.connected ? "SIMULATED" : "LOST" },
+        lastUpdatedAt: now
+      };
     }
     if (command.type === AIR_COMMAND.RETURN_TO_HOME_SIMULATED) {
       this.telemetry = {
@@ -100,6 +125,7 @@ export class AirSimulator {
         point: this.home,
         lastUpdatedAt: now
       };
+      this.track = [...this.track, trackPoint(this.telemetry)].slice(-120);
     }
     auditEntry.after = this.telemetry;
     this.persist();
@@ -116,6 +142,7 @@ export class AirSimulator {
       geofence: this.geofence,
       home: this.home,
       telemetry: this.telemetry,
+      track: [...this.track],
       audit: this.auditLog()
     };
   }
@@ -133,4 +160,15 @@ export class AirSimulator {
 
 function round(value) {
   return Math.round(value * 100000) / 100000;
+}
+
+function trackPoint(telemetry) {
+  return {
+    lat: telemetry.point?.lat ?? null,
+    lon: telemetry.point?.lon ?? null,
+    alt: telemetry.point?.alt ?? null,
+    observedAt: telemetry.lastUpdatedAt,
+    source: telemetry.source ?? "SIMULATION",
+    state: "DEMO"
+  };
 }

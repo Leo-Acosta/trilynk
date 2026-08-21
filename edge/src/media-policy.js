@@ -11,6 +11,18 @@ export const MEDIA_SESSION_STATUS = Object.freeze({
   REJECTED: "REJECTED"
 });
 
+export const VIDEO_SOURCE_STATES = Object.freeze([
+  "REAL",
+  "SIMULATED",
+  "DEMO",
+  "PLAN",
+  "STALE",
+  "LOST",
+  "OFFLINE"
+]);
+
+export const VIDEO_SOURCE_THRESHOLDS = Object.freeze({ staleMs: 15_000, lostMs: 60_000 });
+
 export const VIDEO_TRANSPORT_POLICY = Object.freeze({
   mode: "SIGNALING_ONLY",
   primaryTransport: "HALOW_IP",
@@ -27,6 +39,61 @@ export const VIDEO_TRANSPORT_POLICY = Object.freeze({
   mediaPlaneActive: false,
   operatorNotice: "LoRa is control fallback only; video requires an IP transport."
 });
+
+export function buildVideoSourceStatus(input = {}, { now = Date.now() } = {}) {
+  const sourceType = String(input.sourceType ?? "OFFLINE").toUpperCase();
+  if (!VIDEO_SOURCE_STATES.includes(sourceType)) throw new Error("invalid_video_source_type");
+  const observedAt = input.observedAt ? new Date(input.observedAt).toISOString() : null;
+  const ageMs = observedAt ? Math.max(0, now - Date.parse(observedAt)) : null;
+  let state = sourceType;
+  if (sourceType === "REAL") {
+    if (input.connected !== true || ageMs == null || ageMs > VIDEO_SOURCE_THRESHOLDS.lostMs) state = "LOST";
+    else if (ageMs > VIDEO_SOURCE_THRESHOLDS.staleMs) state = "STALE";
+  }
+  const realMetrics = sourceType === "REAL" && state === "REAL";
+  return {
+    contractVersion: "video-source-v1",
+    id: String(input.id ?? "").slice(0, 80),
+    identity: String(input.identity ?? "Fuente sin identidad").slice(0, 100),
+    sourceType,
+    state,
+    origin: String(input.origin ?? "NONE").slice(0, 100),
+    protocol: String(input.protocol ?? "NONE").toUpperCase().slice(0, 40),
+    observedAt,
+    ageMs,
+    transport: String(input.transport ?? "NONE").toUpperCase().slice(0, 40),
+    encrypted: realMetrics ? input.encrypted === true : null,
+    localRecording: input.localRecording === true ? "ACTIVE" : "OFF",
+    resolution: realMetrics ? nullableText(input.resolution, 24) : null,
+    latencyMs: realMetrics ? finiteOrNull(input.latencyMs) : null,
+    bitrateKbps: realMetrics ? finiteOrNull(input.bitrateKbps) : null,
+    packetLossPercent: realMetrics ? finiteOrNull(input.packetLossPercent) : null,
+    cameraEntityId: nullableText(input.cameraEntityId, 80),
+    mapEligible: realMetrics && Boolean(input.cameraEntityId),
+    degradationReason: state === "STALE"
+      ? "telemetry_stale"
+      : state === "LOST"
+        ? "source_lost"
+        : sourceType === "DEMO" || sourceType === "SIMULATED"
+          ? "non_operational_source"
+          : sourceType === "OFFLINE"
+            ? "source_offline"
+            : null
+  };
+}
+
+export function defaultVideoSources() {
+  return [buildVideoSourceStatus({
+    id: "video-demo-local",
+    identity: "Fuente sintetica local",
+    sourceType: "DEMO",
+    origin: "TRILYNK_TEST_FIXTURE",
+    protocol: "NONE",
+    transport: "LOCAL",
+    connected: true,
+    localRecording: false
+  })];
+}
 
 export function validateMediaRequest(request) {
   if (!Object.values(MEDIA_KIND).includes(request.kind)) {
@@ -97,5 +164,16 @@ export function endSession(session, now = new Date().toISOString()) {
 
 function cryptoRandomId() {
   return crypto.randomUUID();
+}
+
+function finiteOrNull(value) {
+  if (value == null || value === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : null;
+}
+
+function nullableText(value, max) {
+  const normalized = String(value ?? "").trim();
+  return normalized ? normalized.slice(0, max) : null;
 }
 import crypto from "node:crypto";

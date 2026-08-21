@@ -96,6 +96,8 @@ test("serves command shell with communication controls", async (t) => {
   assert.match(body, /browser-gps/);
   assert.match(body, /chat-count/);
   assert.match(body, /data-chat-kind="AUDIO_SIGNAL"/);
+  assert.match(body, /data-chat-kind="FILE"/);
+  assert.match(body, /attachment-form/);
   assert.match(body, /map-legend/);
   await close();
 });

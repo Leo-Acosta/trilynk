@@ -10,7 +10,17 @@ import {
   SHELL_PROFILES,
   viewportState
 } from "../public/command/responsive-shell.js";
-import { CAMERA_MODE, distanceToBoundsKm, GPS_STATUS, gpsStatusAfterEvent, isFreshGpsSample, pointInBounds } from "../public/command/gps-domain.js";
+import {
+  buildGpsObservation,
+  CAMERA_MODE,
+  distanceToBoundsKm,
+  evaluateCoverage,
+  evaluateGpsHealth,
+  GPS_STATUS,
+  gpsStatusAfterEvent,
+  isFreshGpsSample,
+  pointInBounds
+} from "../public/command/gps-domain.js";
 import { smallestVerifiedMapForPoint, validateMapCatalog, verifiedFallback } from "../public/command/map-catalog.js";
 
 test("selects real phone, tablet and command layouts without CSS scaling", () => {
@@ -24,6 +34,17 @@ test("selects real phone, tablet and command layouts without CSS scaling", () =>
   assert.equal(resolveShellMode({ profile: SHELL_PROFILES.PHONE_LANDSCAPE }), "CAMPO");
   assert.equal(resolveShellMode({ profile: SHELL_PROFILES.COMMAND }), "COMANDO");
   assert.equal(resolveShellMode({ profile: SHELL_PROFILES.PHONE_LANDSCAPE, manualMode: "COMANDO" }), "COMANDO");
+});
+
+test("labels Video and Air demo sources without inherited live telemetry", async () => {
+  const html = await fs.readFile(new URL("../public/command/index.html", import.meta.url), "utf8");
+  assert.match(html, /DEMO \/ NO ES TELEMETRIA/);
+  assert.match(html, /DEMO \/ OCULTO DEL MAPA OPERATIVO/);
+  assert.doesNotMatch(html, /4\.8 Mbps DEMO/);
+  assert.doesNotMatch(html, /62 ms DEMO/);
+  assert.doesNotMatch(html, /OPERADOR ALFA/);
+  assert.doesNotMatch(html, /CAMARA FIJA 01/);
+  assert.doesNotMatch(html, /class="air-route"/);
 });
 
 test("keeps navigation, context and plan editing mutually exclusive", () => {
@@ -70,6 +91,52 @@ test("separates valid GPS from offline map coverage", () => {
   assert.ok(distanceToBoundsKm({ lat: -34.72164, lon: -58.41701 }, bounds) > 3);
 });
 
+test("classifies real-time GPS quality, stale samples and signal loss", () => {
+  const timestamp = new Date(100_000).toISOString();
+  assert.deepEqual(evaluateGpsHealth({ source: "browser-gps", timestamp, accuracy: 12 }, { now: 105_000 }), {
+    status: GPS_STATUS.TRACKING,
+    ageMs: 5_000,
+    quality: "ALTA",
+    confidence: "ALTA"
+  });
+  assert.equal(evaluateGpsHealth({ source: "browser-gps", timestamp, accuracy: 120 }, { now: 105_000 }).status, GPS_STATUS.DEGRADED);
+  assert.equal(evaluateGpsHealth({ source: "browser-gps", timestamp, accuracy: 12 }, { now: 120_000 }).status, GPS_STATUS.STALE);
+  assert.equal(evaluateGpsHealth({ source: "browser-gps", timestamp, accuracy: 12 }, { now: 150_001 }).status, GPS_STATUS.LOST);
+});
+
+test("derives movement, speed and heading from consecutive GPS readings", () => {
+  const first = buildGpsObservation({
+    coords: { latitude: -34.6037, longitude: -58.3816, accuracy: 8, speed: null, heading: null },
+    timestamp: 100_000
+  });
+  const second = buildGpsObservation({
+    coords: { latitude: -34.6037, longitude: -58.3810, accuracy: 8, speed: null, heading: null },
+    timestamp: 110_000
+  }, first);
+  assert.equal(second.operationalStatus, GPS_STATUS.TRACKING);
+  assert.equal(second.moved, true);
+  assert.ok(second.distanceMeters > 50);
+  assert.ok(second.speed > 5);
+  assert.ok(second.heading > 80 && second.heading < 100);
+});
+
+test("marks implausible GPS jumps degraded instead of presenting them as trusted movement", () => {
+  const first = buildGpsObservation({ coords: { latitude: -34.6037, longitude: -58.3816, accuracy: 6 }, timestamp: 100_000 });
+  const jump = buildGpsObservation({ coords: { latitude: -34.5037, longitude: -58.2816, accuracy: 6 }, timestamp: 101_000 }, first);
+  assert.equal(jump.suspect, true);
+  assert.equal(jump.operationalStatus, GPS_STATUS.DEGRADED);
+  assert.equal(jump.confidence, "BAJA");
+});
+
+test("reports entry and exit from active offline coverage", () => {
+  const bounds = { west: -58.490738, south: -34.693531, east: -58.272462, north: -34.513869 };
+  assert.deepEqual(evaluateCoverage({ lat: -34.6037, lon: -58.3816 }, bounds), { status: "DENTRO", inside: true, distanceKm: 0 });
+  const outside = evaluateCoverage({ lat: -34.72164, lon: -58.41701 }, bounds);
+  assert.equal(outside.status, "FUERA");
+  assert.equal(outside.inside, false);
+  assert.ok(outside.distanceKm > 3);
+});
+
 test("validates catalog and selects the smallest verified covering package", async () => {
   const catalog = JSON.parse(await fs.readFile(new URL("../data/maps/catalog.json", import.meta.url), "utf8"));
   assert.deepEqual(validateMapCatalog(catalog), { ok: true, errors: [] });
@@ -111,6 +178,54 @@ test("PWA manifest is standalone and service worker bypasses PMTiles range reque
   assert.match(fieldCss, /--trilynk-viewport-height/);
 });
 
+test("HTML, client build and service-worker cache advance together", async () => {
+  const build = JSON.parse(await fs.readFile(new URL("../public/command/build.json", import.meta.url), "utf8"));
+  const html = await fs.readFile(new URL("../public/command/index.html", import.meta.url), "utf8");
+  const app = await fs.readFile(new URL("../public/command/app.js", import.meta.url), "utf8");
+  const worker = await fs.readFile(new URL("../public/command/service-worker.js", import.meta.url), "utf8");
+  assert.match(html, new RegExp(`app\\.js\\?v=${build.build}`));
+  assert.match(app, new RegExp(`CLIENT_BUILD = "${build.build}"`));
+  assert.match(worker, /gate-09-4-stability-checkpoint-v1/);
+});
+
+test("messaging shell exposes direct, group and room workflows with delivery state", async () => {
+  const html = await fs.readFile(new URL("../public/command/index.html", import.meta.url), "utf8");
+  const app = await fs.readFile(new URL("../public/command/app.js", import.meta.url), "utf8");
+  assert.match(html, /id="conversation-list"/);
+  assert.match(html, /data-conversation-type="DIRECT"/);
+  assert.match(html, /data-conversation-type="GROUP"/);
+  assert.match(html, /data-conversation-type="ROOM"/);
+  assert.match(html, /id="message-delivery-strip"/);
+  assert.match(app, /chatConversations/);
+  assert.match(app, /recordMessageReceipt/);
+  assert.match(html, /id="attachment-form"/);
+  assert.match(html, /data-chat-kind="FILE"/);
+  assert.match(html, /SHA-256 · REANUDABLE · SIN LoRa/);
+  assert.match(app, /uploadSecureAttachment/);
+  assert.match(app, /LOCAL_FILE_QUEUED/);
+  assert.match(html, /data-message-pane-target="timeline"/);
+  assert.match(html, /id="message-search-input"/);
+  assert.match(html, /class="composer-dock"/);
+  assert.match(html, /id="touch-keyboard"/);
+  assert.match(app, /messageDeliveryPresentation/);
+  assert.match(app, /saveCurrentMessageDraft/);
+  assert.match(app, /CONFIRMADO EXTERNO/);
+  assert.match(html, /ENTIDADES OPERATIVAS/);
+  assert.doesNotMatch(html, /EQUIPO ALFA · PLAN/);
+});
+
+test("communications console renders capability routes and PNT constraints without invented metrics", async () => {
+  const html = await fs.readFile(new URL("../public/command/index.html", import.meta.url), "utf8");
+  const app = await fs.readFile(new URL("../public/command/app.js", import.meta.url), "utf8");
+  assert.match(html, /id="links-capability-matrix"/);
+  assert.match(html, /id="links-pnt-state"/);
+  assert.match(html, /id="links-pnt-uncertainty"/);
+  assert.match(app, /communications-capability-router-v1|communicationsEvaluate/);
+  assert.match(app, /SIN TELEMETRIA/);
+  assert.doesNotMatch(app, /42 ms DEMO/);
+  assert.doesNotMatch(app, /8\.4 Mbps DEMO/);
+});
+
 test("rotation resizes the existing map and GPS lifecycle cleans up its watcher", async () => {
   const shell = await fs.readFile(new URL("../public/command/responsive-shell.js", import.meta.url), "utf8");
   const mapRuntime = await fs.readFile(new URL("../public/command/offline-map.js", import.meta.url), "utf8");
@@ -126,6 +241,43 @@ test("rotation resizes the existing map and GPS lifecycle cleans up its watcher"
   assert.match(mapRuntime, /map\.getZoom\(\)/);
   assert.match(app, /navigator\.geolocation\.watchPosition/);
   assert.match(app, /navigator\.geolocation\.clearWatch/);
+  assert.match(app, /queueLocationAudit\("gps_activation_requested"/);
+  assert.doesNotMatch(app, /await auditLocation\("gps_activation_requested"/);
+  assert.match(app, /gps-signal-state/);
+  assert.match(app, /gps-coverage-state/);
   assert.match(app, /Seguimiento suspendido por exploracion manual/);
   assert.match(app, /Rumbo GPS no disponible/);
+  assert.match(app, /reintentando con precision equilibrada/);
+  assert.match(app, /gps_acquisition_timeout/);
+  assert.match(app, /isFreshGpsSample\(locationState\.current\)/);
+  assert.match(app, /clearGpsAcquisitionTimers/);
+});
+
+test("compass lifecycle separates pending sensor, physical readings and demo mode", async () => {
+  const app = await fs.readFile(new URL("../public/command/app.js", import.meta.url), "utf8");
+  const html = await fs.readFile(new URL("../public/command/index.html", import.meta.url), "utf8");
+  const worker = await fs.readFile(new URL("../public/command/service-worker.js", import.meta.url), "utf8");
+  assert.match(app, /mode: "SENSOR_PENDING"/);
+  assert.match(app, /mode: "SENSOR_REAL"/);
+  assert.match(app, /pauseCompassForVisibility/);
+  assert.match(app, /resumeCompassAfterVisibility/);
+  assert.match(app, /currentCompassScreenAngle/);
+  assert.match(app, /requestCompassCalibration/);
+  assert.match(html, /id="compass-calibrate"/);
+  assert.match(html, /id="compass-quality"/);
+  assert.match(html, /id="compass-age"/);
+  assert.match(worker, /compass-domain\.js/);
+});
+
+test("PNT confidence exposes deterministic provenance, age and uncertainty", async () => {
+  const app = await fs.readFile(new URL("../public/command/app.js", import.meta.url), "utf8");
+  const html = await fs.readFile(new URL("../public/command/index.html", import.meta.url), "utf8");
+  const worker = await fs.readFile(new URL("../public/command/service-worker.js", import.meta.url), "utf8");
+  assert.match(app, /evaluatePntConfidence/);
+  assert.match(app, /estimateClockObservation/);
+  assert.match(app, /pnt_confidence_transition/);
+  assert.match(html, /id="pnt-score"/);
+  assert.match(html, /id="pnt-uncertainty"/);
+  assert.match(html, /REAL_UNVERIFIED/);
+  assert.match(worker, /pnt-domain\.js/);
 });

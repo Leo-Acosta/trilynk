@@ -32,12 +32,12 @@ alternativa conservadora y reversible; no se elige silenciosamente.
 | 1 | Documentacion integrada | GO CON CONDICIONES |
 | 2 | ResponsiveShell y Modo Campo | APROBADO SOFTWARE; validacion fisica en GATE 15 |
 | 3 | Cartografia offline y paquetes | APROBADO, 10 km + 50 km |
-| 4 | Ubicacion real en tiempo real | PARCIAL, falta validacion fisica |
-| 5 | Brujula real y orientacion | PARCIAL, web no validada; Android compila |
-| 6 | PNT Confidence | NO INICIADO como contrato integrado |
-| 7 | Arquitectura de comunicaciones | PARCIAL |
-| 8 | Mensajes directos, grupos y salas | PARCIAL |
-| 9 | Transferencia segura de archivos | NO INICIADO |
+| 4 | Ubicacion real en tiempo real | APROBADO SOFTWARE; validacion fisica en GATE 15 |
+| 5 | Brujula real y orientacion | APROBADO SOFTWARE; validacion fisica en GATE 15 |
+| 6 | PNT Confidence | APROBADO SOFTWARE; validacion fisica en GATE 15 |
+| 7 | Arquitectura de comunicaciones | APROBADO SOFTWARE; enlaces fisicos en GATE 15 |
+| 8 | Mensajes directos, grupos y salas | APROBADO SOFTWARE; multidispositivo en GATE 15 |
+| 9 | Transferencia segura de archivos | APROBADO SOFTWARE; multidispositivo en GATE 15 |
 | 10 | Nota de voz y PTT | SENALIZACION/DEMO, sin medios reales |
 | 11 | Llamadas bidireccionales | NO INICIADO |
 | 12 | Acceso rapido contextual | NO INICIADO |
@@ -59,7 +59,6 @@ equivale a validacion fisica.
 
 ## Proxima prioridad
 
-1. Cerrar GATE 4 con movimiento real, stale, permisos y fuera de cobertura.
-2. Cerrar GATE 5 con magnetometro real, rotacion y calibracion.
-3. Implementar GATE 6 antes de iniciar nuevas capacidades CONTINUUM.
-4. Ejecutar en GATE 15 la matriz fisica pendiente de GATE 2.
+1. Completar GATE 10, nota de voz y PTT, sobre conversaciones y router aprobados.
+2. Ejecutar en GATE 15 la matriz fisica pendiente de GATE 2, GATE 4, GATE 5 y GATE 6.
+3. Mantener GATE 17 en NO-GO hasta cerrar los prerequisitos fisicos.

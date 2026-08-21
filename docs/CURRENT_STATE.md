@@ -1,6 +1,6 @@
 # TRILYNK - Estado de continuidad
 
-Actualizado: 2026-08-15
+Actualizado: 2026-08-20
 
 ## Direccion integrada vigente
 
@@ -17,10 +17,110 @@ analizado por lint y ensamblado con toolchain portable.
 
 Prioridad de continuidad:
 
-1. Cerrar GATE 4 y GATE 5 con GPS y brujula fisicos.
-2. Implementar GATE 6 como contrato PNT con procedencia e incertidumbre.
-3. Ejecutar en GATE 15 la matriz fisica pendiente del GATE 2 aprobado por software.
+1. Completar GATE 9.2, cartografia informativa en espanol y clasificacion explicita de POI.
+2. Ejecutar en GATE 15 la matriz fisica pendiente de GATE 2, GATE 4, GATE 5 y GATE 6 aprobados por software.
+3. Validar GPS, rumbo, tiempo, calibracion e interferencia en tablet/celular fisico.
 4. Mantener GATE 17 CONTINUUM en NO-GO hasta completar esos prerequisitos.
+
+## GATE 4 integrado - ubicacion real en tiempo real
+
+- Rama: `codex/gate-04-realtime-location`.
+- Build: `gate-04-realtime-location-2`.
+- Estado: APROBADO SOFTWARE / `REAL_UNVERIFIED` hasta ensayo fisico en GATE 15.
+- `watchPosition` continuo con estados TRACKING, DEGRADED, STALE y LOST.
+- Movimiento derivado con distancia, velocidad y rumbo cuando el navegador no los entrega.
+- Saltos improbables se degradan y no se presentan como movimiento confiable.
+- Cobertura PMTiles se evalua separada de la validez GPS; registra salida y reingreso.
+- Fallos de auditoria no bloquean ni detienen la captura del sensor.
+- Las rutas de mapas, exportaciones y dependencias MapLibre quedan ancladas a `edge/data`, independientes del directorio de arranque de Node.
+- La adquisicion GPS combina lectura precisa, seguimiento continuo, reintento equilibrado a los 8 s y diagnostico explicito a los 30 s.
+- Validacion: 157/157 pruebas aprobadas y security scan aprobado.
+
+## GATE 5 integrado - brujula real y orientacion
+
+- Rama: `codex/gate-05-compass-orientation`.
+- Build: `gate-05-compass-orientation-1`.
+- Estado: APROBADO SOFTWARE / `REAL_UNVERIFIED` hasta ensayo fisico en GATE 15.
+- La API disponible ya no se presenta como sensor activo: `SENSOR_REAL` exige una lectura fisica valida.
+- Corrige el rumbo por rotacion de pantalla en portrait y landscape.
+- Distingue adquisicion, orientacion activa, calibracion requerida, posible interferencia, lectura obsoleta y sensor perdido.
+- Prioriza lecturas absolutas y conserva el fallback relativo con confianza limitada.
+- Libera listeners en segundo plano y readquiere el sensor al volver a primer plano.
+- Modo DEMO manual separado, visible y nunca presentado como evidencia fisica.
+- Auditoria registra modo, estado, rumbo, precision, calidad, confianza, fuente, norte y rotacion.
+- Validacion: 160/160 pruebas aprobadas y security scan aprobado.
+
+## GATE 6 integrado - PNT Confidence
+
+- Rama: `codex/gate-06-pnt-confidence`.
+- Build: `gate-06-pnt-confidence-1`.
+- Estado: APROBADO SOFTWARE / `REAL_UNVERIFIED` hasta ensayo fisico en GATE 15.
+- Motor determinista `pnt-confidence-v1` con dimensiones posicion, navegacion y tiempo.
+- Procedencia, instante, edad, calidad, score e incertidumbre quedan visibles y auditables.
+- La ausencia de posicion, los datos demo, stale y conflictos imponen limites independientes del promedio.
+- Course GPS solo participa con movimiento suficiente; contradicciones con brujula quedan explicadas.
+- El reloj Edge se compara mediante ida y vuelta local y expone offset e incertidumbre temporal.
+- La ultima posicion incrementa su incertidumbre al envejecer, en vez de quedar aparentemente exacta.
+- Auditoria PNT omite coordenadas y registra transiciones, fuentes, edades y razones.
+- Validacion: 170/170 pruebas aprobadas y security scan aprobado.
+
+## GATE 7 integrado - arquitectura de comunicaciones
+
+- Rama: `codex/gate-07-communications-architecture`.
+- Build: `gate-07-communications-architecture-1`.
+- Estado: APROBADO SOFTWARE / enlaces fisicos pendientes de GATE 15.
+- Router determinista por capacidad para HaLow/IP, LoRa, backhaul y outbox.
+- LoRa queda limitado a SOS, posicion reducida y texto breve; media, archivos y
+  control permanecen bloqueados.
+- PNT degrada posicion, CoT y SOS sin derribar texto independiente.
+- Configuracion, disponibilidad observada, simulacion y validacion fisica son
+  estados separados.
+- Latencia, capacidad, RSSI, SNR y perdida no se inventan: sin telemetria son
+  `null` y la UI muestra `SIN TELEMETRIA`.
+- Evaluacion autenticada con CSRF y transiciones registradas en auditoria.
+- Validacion: 176/176 pruebas aprobadas y security scan aprobado.
+- Proxima capacidad: GATE 8, mensajes directos, grupos y salas.
+
+## GATE 8 integrado - mensajes directos, grupos y salas
+
+- Rama: `codex/gate-08-messaging-rooms`.
+- Build: `gate-08-messaging-rooms-1`.
+- Estado: APROBADO SOFTWARE / multidispositivo pendiente de GATE 15.
+- Conversaciones persistentes `DIRECT`, `GROUP` y `ROOM` con membresia.
+- Mensajes local-first con idempotencia, recibos y outbox durable unico.
+- Replays no duplican mensajes ni entradas de sincronizacion.
+- LoRa breve exige confirmacion; original y hash conservan trazabilidad.
+- Audio y video permanecen prohibidos sobre LoRa.
+- UI muestra ruta, cola y recibos sin presentar ACK externo ficticio.
+- Validacion: 181/181 pruebas aprobadas y security scan aprobado.
+- Proxima capacidad: GATE 9, transferencia segura de archivos.
+
+## GATE 9 integrado - transferencia segura de archivos
+
+- Rama: `codex/gate-09-secure-file-transfer`.
+
+- Build: `gate-09-secure-files-1`.
+- Estado: APROBADO SOFTWARE / multidispositivo pendiente de GATE 15.
+- Fragmentos de 128 KiB con SHA-256 individual e integral.
+- Reanudacion idempotente, ensamblado atomico y cuarentena ante diferencias.
+- Cola durable `PENDING_FILE`, separada de entrega CoT de manifiestos.
+- Maximo 50 MiB, tipos permitidos, capacidad de disco y descarga autenticada.
+- LoRa queda prohibido en router, dominio y endpoint; no existe degradacion.
+- Marcas de equipo y P1/P2/P3 se identifican como plan, no telemetria viva.
+- Validacion: 185/185 pruebas aprobadas y security scan aprobado.
+- Proxima capacidad: GATE 10, nota de voz y PTT.
+
+## GATE 9.1 integrado - entidades operativas verificables
+
+- Rama: `codex/gate-09-1-operational-entities`.
+- Build: `gate-09-1-operational-entities-1`.
+- Estado: APROBADO SOFTWARE / fuentes fisicas y CoT `REAL_UNVERIFIED`.
+- Se eliminaron del mapa las plantillas P1/P2/P3, Equipo Alfa/Bravo y Relay Sierra.
+- GPS/CoT vigente puede ser `LIVE`; PLAN, MANUAL y SIMULATION nunca se presentan como telemetria viva.
+- Persistencia idempotente, historial temporal, retencion, aislamiento por mision y auditoria de transiciones.
+- Capas y ficha operativa muestran identidad, procedencia, precision, edad, PNT, rumbo, velocidad y confirmacion.
+- GPS demo no puede crear una entidad GPS real.
+- Proximo tramo: GATE 9.2, informacion cartografica y POI sin ambiguedad.
 
 ## Punto estable
 
@@ -144,3 +244,49 @@ Antes de continuar desde una sesion nueva, comprobar este archivo, `git status`,
   rutas de mutacion acotadas; permanece apagada sin certificado y dispositivos.
 - Ejecucion iniciada: baseline PMTiles/auditoria/cola aprobado, 1/11 puertas.
 - Validacion de software: 137/137 pruebas y security scan aprobado.
+
+## GATE 9.2 integrado - cartografia offline informativa
+
+- Rama: `codex/gate-09-2-informative-cartography`.
+- Build: `gate-09-2-informative-cartography-1`.
+- PMTiles activo auditado con calles, lugares, POI, agua, suelo, edificios y
+  limites reales disponibles en la fuente.
+- Etiquetas priorizan `name:es`, luego `name` y `ref`; no se inventan nombres.
+- POI rojos/celestes anonimos quedan ocultos; los identificados tienen leyenda
+  y ficha consultable.
+- Glyphs Noto Sans y sprite empaquetados localmente para operacion sin Internet.
+- Selector de capas, densidad y busqueda local sobre teselas visibles.
+- Pendiente: validacion tactil final en tablet y celular fisicos.
+
+## GATE 9.3 integrado - mensajeria operativa y densidad funcional
+
+- Rama: `codex/gate-09-2-informative-cartography` (cambios locales posteriores).
+- Build: `gate-09-3-operational-messaging-1`.
+- Timeline flexible y estado vacio compacto, sin altura artificial.
+- Compositor acoplado al timeline con prioridad, LoRa breve, adjuntos y envio.
+- Busqueda local, filtros y estados de entrega visibles con semantica honesta.
+- Borradores por conversacion y teclado tactil desplegable que no permanece
+  abierto al abandonar Mensajes.
+- Tablet conserva tres superficies; celular usa selector de panel para priorizar
+  conversacion y compositor.
+- Pendiente: validacion tactil final en tablet y celular fisicos.
+
+## GATE 9.4 integrado - Video y Air verificables
+
+- Rama: `codex/gate-09-2-informative-cartography` (cambios locales posteriores).
+- Build estable: `gate-09-4-stability-checkpoint-1`.
+- Video ya no muestra bitrate, latencia, resolucion, cifrado o grabacion demo
+  como si fueran observaciones reales.
+- Air simulado queda rotulado `DEMO`, con procedencia y fuera del mapa
+  operacional; solo evidencia `LIVE` autorizada puede representarse alli.
+- Estados reales envejecen a `STALE` y `LOST`; timestamps futuros se rechazan.
+- LoRa mantiene bloqueo total de media y solo conserva fallback critico.
+- Comandos fisicos, captura, grabacion y compartir permanecen bloqueados sin
+  hardware, readiness, sesion y confirmacion autorizados.
+- Checkpoint previo a GATE 10: controles de red sensibles protegidos contra
+  doble toque, IDs de interfaz verificados, enlaces JavaScript/HTML validados y
+  version de cliente, HTML y service worker sincronizada.
+- Se retiraron estilos heredados de ruta y marcadores Air que ya no representan
+  entidades operativas.
+- Validacion: 208/208 pruebas aprobadas y security scan aprobado.
+- Pendiente: validacion con camara y adaptador Air fisicos autorizados.
