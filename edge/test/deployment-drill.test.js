@@ -19,19 +19,19 @@ test("deployment drill persists and rejects simulated physical evidence", async 
     status: "PASS",
     source: "AUTOMATED",
     note: "Lectura automatizada",
-    evidence: { gpsMode: "GPS_REAL", accuracy: 8 }
+    evidence: physicalEvidence({ gpsMode: "GPS_REAL", accuracy: 8 })
   }, "supervisor");
   const demo = await drill.record("tablet-gps", {
     status: "PASS",
     source: "PHYSICAL",
     note: "Lectura observada en campo",
-    evidence: { gpsMode: "DEMO", accuracy: 8 }
+    evidence: physicalEvidence({ gpsMode: "DEMO", accuracy: 8 })
   }, "supervisor");
   const physical = await drill.record("tablet-gps", {
     status: "PASS",
     source: "PHYSICAL",
     note: "Lectura observada en campo",
-    evidence: { gpsMode: "GPS_REAL", accuracy: 8, latitude: -34.6037, longitude: -58.3816 }
+    evidence: physicalEvidence({ gpsMode: "GPS_REAL", accuracy: 8, latitude: -34.6037, longitude: -58.3816 })
   }, "supervisor");
 
   assert.equal(automated.error, "real_evidence_required");
@@ -52,25 +52,25 @@ test("deployment drill requires real compass and authenticated TAK receipt", asy
     status: "PASS",
     source: "PHYSICAL",
     note: "Giro observado en dispositivo",
-    evidence: { compassMode: "DEMO_MANUAL", heading: 90 }
+    evidence: physicalEvidence({ compassMode: "DEMO_MANUAL", heading: 90 })
   }, "admin");
   const realCompass = await drill.record("tablet-compass", {
     status: "PASS",
     source: "PHYSICAL",
     note: "Giro observado en dispositivo",
-    evidence: { compassMode: "SENSOR_REAL", heading: 90 }
+    evidence: physicalEvidence({ compassMode: "SENSOR_REAL", heading: 90 })
   }, "admin");
   const missingReceipt = await drill.record("tak-receipt", {
     status: "PASS",
     source: "EXTERNAL",
     note: "Central contactado sin recibo",
-    evidence: { centralMode: "CENTRAL_READY" }
+    evidence: physicalEvidence({ centralMode: "CENTRAL_READY", receiptId: "", idempotencyKey: "" })
   }, "admin");
   const receipt = await drill.record("tak-receipt", {
     status: "PASS",
     source: "EXTERNAL",
     note: "Recibo confirmado por central autorizado",
-    evidence: { centralMode: "CENTRAL_READY", receiptId: "receipt-01", idempotencyKey: "event-01" }
+    evidence: physicalEvidence({ centralMode: "CENTRAL_READY", receiptId: "receipt-01", idempotencyKey: "event-01" })
   }, "admin");
 
   assert.equal(demoCompass.error, "real_compass_evidence_required");
@@ -85,7 +85,7 @@ test("deployment drill cannot close with incomplete gates", async () => {
   const result = await drill.complete("admin");
   assert.equal(result.error, "deployment_drill_incomplete");
   assert.equal(result.summary.pass, 0);
-  assert.equal(result.summary.total, 11);
+  assert.equal(result.summary.total, 16);
 });
 
 test("deployment drill HTTP automatic gate passes baseline and leaves physical gates pending", async (t) => {
@@ -172,4 +172,16 @@ async function login(baseUrl, username, passphrase) {
 
 function authHeaders(session) {
   return { "content-type": "application/json", cookie: session.cookie, "x-csrf-token": session.csrfToken };
+}
+
+function physicalEvidence(overrides = {}) {
+  return {
+    capturedAt: new Date().toISOString(), secureContext: true, deviceClass: "TABLET", viewport: "1280x800",
+    orientation: "landscape-primary", observedOrientations: "portrait-primary,landscape-primary",
+    gpsMode: "GPS_REAL", accuracy: 8, compassMode: "SENSOR_REAL", heading: 90,
+    suspendObserved: true, resumeObserved: true, durableStateRestored: true,
+    audioMode: "REAL", bidirectional: true, peerCount: 2, deviceCount: 3, localCoreReachable: true,
+    wanOfflineObserved: true, queuedOperations: 2, recovered: true, duplicates: 0, lost: 0,
+    centralMode: "LOCAL_ONLY", ...overrides
+  };
 }

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { sanitizeAuditEntry } from "./privacy.js";
 
 export const CRITICAL_AUDIT_EVENTS = new Set([
   "auth_failed",
@@ -31,7 +32,7 @@ export class SecurityAuditLog {
     const stored = {
       id: `sec-${Date.now()}-${this.entries.length + 1}`,
       at: new Date().toISOString(),
-      ...entry,
+      ...sanitizeAuditEntry(entry),
       previousHash: this.lastHash
     };
     stored.hash = hashEntry(stored);
@@ -45,7 +46,7 @@ export class SecurityAuditLog {
   }
 
   list() {
-    return [...this.entries].reverse();
+    return [...this.entries].reverse().map((entry) => sanitizeAuditEntry(entry));
   }
 
   query({ event, severity, limit = 100 } = {}) {

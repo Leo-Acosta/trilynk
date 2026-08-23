@@ -7,8 +7,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -35,6 +37,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -56,6 +60,10 @@ import com.trilynk.core.model.MissionStateMachine
 import com.trilynk.core.model.MissionStatus
 import com.trilynk.core.model.MissionTeam
 import com.trilynk.core.model.NetworkPolicy
+import com.trilynk.core.model.OperationalLifecycleDecision
+import com.trilynk.core.model.OperationalLifecycleInput
+import com.trilynk.core.model.OperationalLifecyclePolicy
+import com.trilynk.core.model.OperationalLifecycleState
 import com.trilynk.core.ui.TrilynkColors
 import com.trilynk.core.ui.TrilynkTheme
 import com.trilynk.feature.compass.CompassPremiumPane
@@ -65,6 +73,14 @@ import com.trilynk.feature.compass.FakeEntitlementProvider
 import java.time.Instant
 
 class MainActivity : ComponentActivity() {
+    private var authenticatedOperationalSession = false
+    private var lifecycleDecision: OperationalLifecycleDecision = OperationalLifecyclePolicy.evaluate(
+        OperationalLifecycleInput(
+            state = OperationalLifecycleState.PROCESS_RESTART,
+            authenticatedSession = false,
+        ),
+    )
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -72,6 +88,31 @@ class MainActivity : ComponentActivity() {
                 TrilynkCommandApp()
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        lifecycleDecision = OperationalLifecyclePolicy.evaluate(
+            OperationalLifecycleInput(
+                state = OperationalLifecycleState.ACTIVE,
+                authenticatedSession = authenticatedOperationalSession,
+            ),
+        )
+    }
+
+    override fun onStop() {
+        lifecycleDecision = OperationalLifecyclePolicy.evaluate(
+            OperationalLifecycleInput(
+                state = OperationalLifecycleState.BACKGROUND,
+                authenticatedSession = authenticatedOperationalSession,
+            ),
+        )
+        super.onStop()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("trilynk.lifecycle.reason", lifecycleDecision.reason)
+        super.onSaveInstanceState(outState)
     }
 }
 
@@ -95,31 +136,35 @@ private data class AppState(
     val sosActive: Boolean = false,
 )
 
+private val AppStateSaver = listSaver<AppState, Any>(
+    save = { listOf(it.active.name, it.missionStep) },
+    restore = { values ->
+        val active = runCatching { Section.valueOf(values[0] as String) }.getOrDefault(Section.Setup)
+        val step = (values.getOrNull(1) as? Number)?.toInt()?.coerceIn(1, 6) ?: 1
+        AppState(
+            active = active,
+            missionStep = step,
+            statusLine = "Vista restaurada tras cambio de orientacion; estado operativo recargado de forma segura",
+        )
+    },
+)
+
 @Composable
 private fun TrilynkCommandApp() {
-    var state by remember { mutableStateOf(AppState()) }
+    var state by rememberSaveable(stateSaver = AppStateSaver) { mutableStateOf(AppState()) }
     val missionRepository: MissionRepository = remember { InMemoryMissionRepository(demoMission()) }
     var mission by remember { mutableStateOf(missionRepository.loadDraft() ?: demoMission()) }
-    var compassSplit by remember { mutableStateOf(false) }
+    var compassSplit by rememberSaveable { mutableStateOf(false) }
 
-    Row(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(TrilynkColors.Background)
-            .padding(12.dp),
-    ) {
-        NavigationRail(
-            active = state.active,
-            sosActive = state.sosActive,
-            onSelect = { section ->
-                state = state.copy(
-                    active = section,
-                    statusLine = "Vista ${section.label}: datos DEMO/SIMULADOS",
-                )
-            },
+    val onSelectSection: (Section) -> Unit = { section ->
+        state = state.copy(
+            active = section,
+            statusLine = "Vista ${section.label}: datos DEMO/SIMULADOS",
         )
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
+    }
+
+    val operationalContent: @Composable (Modifier) -> Unit = { modifier ->
+        Column(modifier = modifier) {
             TopBar(title = titleFor(state.active), statusLine = state.statusLine)
             Spacer(Modifier.height(10.dp))
             Box(
@@ -192,6 +237,62 @@ private fun TrilynkCommandApp() {
             }
             Spacer(Modifier.height(10.dp))
             NetworkStatusBar()
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(TrilynkColors.Background)
+            .padding(12.dp),
+    ) {
+        if (maxWidth < 700.dp) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                CompactNavigationBar(active = state.active, sosActive = state.sosActive, onSelect = onSelectSection)
+                Spacer(Modifier.height(8.dp))
+                operationalContent(Modifier.weight(1f).fillMaxWidth())
+            }
+        } else {
+            Row(modifier = Modifier.fillMaxSize()) {
+                NavigationRail(active = state.active, sosActive = state.sosActive, onSelect = onSelectSection)
+                Spacer(Modifier.width(12.dp))
+                operationalContent(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactNavigationBar(active: Section, sosActive: Boolean, onSelect: (Section) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .background(TrilynkColors.Rail)
+            .border(1.dp, TrilynkColors.Outline)
+            .horizontalScroll(rememberScrollState())
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Section.entries.forEach { section ->
+            val isSos = section == Section.Sos
+            val selected = active == section
+            val color = when {
+                isSos && sosActive -> TrilynkColors.Danger
+                selected -> TrilynkColors.ActivePanel
+                else -> TrilynkColors.Surface
+            }
+            TextButton(
+                onClick = { onSelect(section) },
+                modifier = Modifier
+                    .height(42.dp)
+                    .background(color)
+                    .border(1.dp, if (isSos) TrilynkColors.Danger else if (selected) TrilynkColors.Primary else TrilynkColors.Outline),
+                colors = ButtonDefaults.textButtonColors(contentColor = if (isSos) Color.White else TrilynkColors.Muted),
+            ) {
+                Text(section.label, maxLines = 1, fontWeight = FontWeight.Bold)
+            }
         }
     }
 }

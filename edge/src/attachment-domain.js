@@ -46,6 +46,8 @@ export function createAttachmentOutboxEnvelope(attachment) {
     sha256: attachment.sha256,
     chunkSize: attachment.chunkSize,
     chunkCount: attachment.chunkCount,
+    messageKind: attachment.messageKind ?? "FILE",
+    durationMs: attachment.durationMs ?? null,
     createdAt: attachment.createdAt,
     completedAt: attachment.completedAt
   });
@@ -67,7 +69,7 @@ export function createAttachmentOutboxEnvelope(attachment) {
       eventHash: hash,
       contentType: "application/vnd.trilynk.attachment-manifest+json;version=1",
       payload,
-      priority: "P3_FILE",
+      priority: attachment.messageKind === "VOICE_NOTE" ? "P2_OPERATIONAL" : "P3_FILE",
       status: "PENDING_FILE",
       attemptCount: 0,
       nextAttemptAt: now,

@@ -66,8 +66,8 @@ export class InMemoryMessagingStore {
     delivery = null
   }) {
     const normalizedText = requiredText(text, 500, "message text");
-    if (!["TEXT", "AUDIO_SIGNAL", "VIDEO_SIGNAL", "FILE", "SYSTEM"].includes(kind)) throw new Error("unsupported message kind");
-    if (["AUDIO_SIGNAL", "VIDEO_SIGNAL", "FILE"].includes(kind) && transport === "LORA") throw new Error("media and files cannot use lora");
+    if (!["TEXT", "AUDIO_SIGNAL", "VOICE_NOTE", "VIDEO_SIGNAL", "FILE", "SYSTEM"].includes(kind)) throw new Error("unsupported message kind");
+    if (["AUDIO_SIGNAL", "VOICE_NOTE", "VIDEO_SIGNAL", "FILE"].includes(kind) && transport === "LORA") throw new Error("media and files cannot use lora");
     const targetId = identifier(conversationId ?? channel) ?? "mission";
     const conversation = this.getConversation(targetId);
     if (!conversation) throw new Error("conversation not found");

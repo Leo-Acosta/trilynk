@@ -42,6 +42,10 @@ import { SecureAttachmentStore } from "./attachment-store.js";
 import { createAttachmentOutboxEnvelope, planAttachmentDelivery } from "./attachment-domain.js";
 import { OperationalEntityStore } from "./operational-entity-store.js";
 import { ENTITY_CONTRACT_VERSION, ENTITY_STATES, ENTITY_TYPES, planEntitiesFromMissionPlan } from "./operational-entity-domain.js";
+import { PttFloorManager } from "./ptt-floor.js";
+import { AudioCallManager } from "./audio-call-manager.js";
+import { LocalObservability } from "./observability.js";
+import { privacyStatus } from "./privacy.js";
 
 const EDGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const EDGE_NODE_MODULES = path.join(EDGE_ROOT, "node_modules");
@@ -58,6 +62,8 @@ export function createApp({
   nodeId = "trilynk-core-local",
   maxBodyBytes = 32 * 1024,
   mediaStore = new InMemoryMediaSessionStore(),
+  pttFloorManager = new PttFloorManager(),
+  audioCallManager = new AudioCallManager(),
   airSimulator = new AirSimulator(),
   chatStore = new InMemoryMessagingStore(),
   attachmentStore = new SecureAttachmentStore({ rootDir: path.join(process.cwd(), "data", "operations", "attachments") }),
@@ -81,11 +87,16 @@ export function createApp({
   recoveryDir = `${process.cwd()}/data/recovery`,
   releaseSignatureConfigured = false,
   deploymentDrillStore = new DeploymentDrillStore(),
-  backhaulConfigured = false
+  backhaulConfigured = false,
+  observability = new LocalObservability()
 }) {
   const offlineSync = syncService ?? new OfflineSyncService({ store, transport: syncTransport });
   const communicationsRuntime = { latest: null, lastAuditKey: null };
   return http.createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const observation = observability.begin(req, url.pathname);
+    res.setHeader("x-request-id", observation.requestId);
+    res.once("finish", () => observation.complete(res.statusCode));
     try {
       await route({
         req,
@@ -94,6 +105,8 @@ export function createApp({
         nodeId,
         maxBodyBytes,
         mediaStore,
+        pttFloorManager,
+        audioCallManager,
         airSimulator,
         chatStore,
         attachmentStore,
@@ -117,10 +130,17 @@ export function createApp({
         releaseSignatureConfigured,
         deploymentDrillStore,
         backhaulConfigured,
-        communicationsRuntime
+        communicationsRuntime,
+        observability
       });
     } catch (error) {
-      sendJson(res, 500, { error: "internal_error", detail: error.message });
+      securityAudit.record({
+        event: "internal_error",
+        requestId: observation.requestId,
+        errorName: error?.name ?? "Error"
+      });
+      if (!res.headersSent) sendJson(res, 500, { error: "internal_error", requestId: observation.requestId });
+      else res.destroy();
     }
   });
 }
@@ -132,6 +152,8 @@ async function route({
   nodeId,
   maxBodyBytes,
   mediaStore,
+  pttFloorManager,
+  audioCallManager,
   airSimulator,
   chatStore,
   attachmentStore,
@@ -155,7 +177,8 @@ async function route({
   releaseSignatureConfigured,
   deploymentDrillStore,
   backhaulConfigured,
-  communicationsRuntime
+  communicationsRuntime,
+  observability
 }) {
   const retentionPolicy = normalizeRetentionPolicy(operationExportRetention);
   const url = new URL(req.url ?? "/", "http://localhost");
@@ -261,8 +284,23 @@ async function route({
       firewall: firewall.status(),
       control: securityControl.status(),
       auditIntegrity: securityAudit.verifyChain(),
+      privacy: privacyStatus({ authService }),
       operators: authService.hasPermission(auth.session, "operators:admin") ? authService.listOperators() : [],
       recentAudit: securityAudit.list().slice(0, 20)
+    });
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/v1/security/observability") {
+    const permission = requirePermission(authService, auth.session, "security:view");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    sendJson(res, 200, {
+      privacy: privacyStatus({ authService }),
+      observability: observability.snapshot(),
+      audit: {
+        integrity: securityAudit.verifyChain(),
+        summary: securityAudit.summary()
+      }
     });
     return;
   }
@@ -420,7 +458,7 @@ async function route({
     }
     const receiptEntry = (await store.listOutbox()).find((entry) => entry.status === "DELIVERED" && entry.receipt?.receiptId);
     if (sync.mode === "CENTRAL_READY" && receiptEntry) {
-      await deploymentDrillStore.record("tak-receipt", { status: "PASS", source: "EXTERNAL", note: "Recibo autenticado obtenido del central autorizado", evidence: { receiptId: receiptEntry.receipt.receiptId, idempotencyKey: receiptEntry.id, centralMode: sync.mode } }, auth.session.username);
+      await deploymentDrillStore.record("tak-receipt", { status: "PASS", source: "EXTERNAL", note: "Recibo autenticado obtenido del central autorizado", evidence: { receiptId: receiptEntry.receipt.receiptId, idempotencyKey: receiptEntry.id, centralMode: sync.mode, capturedAt: new Date().toISOString(), secureContext: true } }, auth.session.username);
     }
     const after = deploymentDrillStore.get();
     const prerequisites = after.steps.filter((entry) => !["final-integrity"].includes(entry.id)).every((entry) => entry.status === "PASS");
@@ -1043,6 +1081,12 @@ async function route({
     const sources = defaultVideoSources();
     sendJson(res, 200, {
       pttAudio: "SIGNALING_ONLY",
+      voiceNotes: "LOCAL_CAPTURE_SECURE_ATTACHMENT",
+      voiceNoteMaxDurationMs: 60_000,
+      pttFloor: pttFloorManager.status(),
+      bidirectionalAudio: "WEBRTC_AVAILABLE_NOT_CONNECTED",
+      audioEncryption: "DTLS_SRTP_BROWSER_MANAGED",
+      audioSignaling: "AUTHENTICATED_LOCAL_POLLING",
       videoCall: "SIGNALING_ONLY",
       droneVideo: "NOT_IMPLEMENTED",
       allowedTransports: VIDEO_TRANSPORT_POLICY.allowedMediaTransports,
@@ -1055,6 +1099,78 @@ async function route({
       recordingState: "OFF",
       encryptionState: "NOT_APPLICABLE_WITHOUT_REAL_SOURCE"
     });
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/v1/ptt/status") {
+    const permission = requirePermission(authService, auth.session, "media:signal");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const floor = pttFloorManager.status();
+    recordPttExpiry(pttFloorManager, securityAudit);
+    sendJson(res, 200, { ok: true, floor });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/ptt/floor/acquire") {
+    const permission = requirePermission(authService, auth.session, "media:signal");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    if (securityControl.status().missionMode === "LOCKED_DOWN") return sendJson(res, 423, { error: "mission_locked_down" });
+    try {
+      const request = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
+      const actor = auth.session?.username ?? request.operatorId ?? "operator-1";
+      const result = pttFloorManager.acquire({ ...request, operatorId: actor });
+      recordPttExpiry(pttFloorManager, securityAudit);
+      securityAudit.record({
+        event: result.ok ? (result.duplicate ? "ptt_floor_acquire_replayed" : "ptt_floor_acquired") : "ptt_floor_acquire_rejected",
+        actor,
+        leaseId: result.lease?.leaseId ?? result.floor?.leaseId ?? null,
+        transport: request.transportType ?? null,
+        reason: result.error ?? null,
+        mediaPlane: "SIGNALING_ONLY",
+        audioE2eValidated: false
+      });
+      sendJson(res, result.ok ? (result.duplicate ? 200 : 201) : result.error === "ptt_floor_busy" ? 409 : 422, result);
+    } catch (error) {
+      sendJson(res, 422, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/ptt/floor/heartbeat") {
+    const permission = requirePermission(authService, auth.session, "media:signal");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    try {
+      const request = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
+      const actor = auth.session?.username ?? request.operatorId ?? "operator-1";
+      const result = pttFloorManager.heartbeat({ ...request, operatorId: actor });
+      recordPttExpiry(pttFloorManager, securityAudit);
+      if (!result.ok) securityAudit.record({ event: "ptt_floor_heartbeat_rejected", actor, leaseId: request.leaseId ?? null, reason: result.error });
+      sendJson(res, result.ok ? 200 : 409, result);
+    } catch (error) {
+      sendJson(res, 422, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/ptt/floor/release") {
+    const permission = requirePermission(authService, auth.session, "media:signal");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    try {
+      const request = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
+      const actor = auth.session?.username ?? request.operatorId ?? "operator-1";
+      const result = pttFloorManager.release({ ...request, operatorId: actor });
+      recordPttExpiry(pttFloorManager, securityAudit);
+      securityAudit.record({
+        event: result.ok ? "ptt_floor_released" : "ptt_floor_release_rejected",
+        actor,
+        leaseId: request.leaseId ?? null,
+        reason: result.ok ? request.reason ?? "operator_release" : result.error,
+        mediaPlane: "SIGNALING_ONLY"
+      });
+      sendJson(res, result.ok ? 200 : 409, result);
+    } catch (error) {
+      sendJson(res, 422, { ok: false, error: error.message });
+    }
     return;
   }
 
@@ -1077,6 +1193,92 @@ async function route({
       operationalSource: null,
       auditHash: entry.hash
     });
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/v1/audio/calls") {
+    const permission = requirePermission(authService, auth.session, "media:signal");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    sendJson(res, 200, { ok: true, calls: audioCallManager.list(auth.session.username) });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/audio/calls") {
+    const permission = requirePermission(authService, auth.session, "media:signal");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    if (securityControl.status().missionMode === "LOCKED_DOWN") return sendJson(res, 423, { error: "mission_locked_down" });
+    try {
+      const request = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
+      if (authRequired && !authService.listOperators().some((operator) => operator.username === request.targetId)) {
+        return sendJson(res, 422, { ok: false, error: "target_operator_not_found" });
+      }
+      const result = audioCallManager.create({ ...request, callerId: auth.session.username });
+      securityAudit.record({
+        event: result.ok ? "audio_call_requested" : "audio_call_rejected",
+        actor: auth.session.username,
+        callId: result.call?.id ?? null,
+        targetId: request.targetId ?? null,
+        transport: request.transportType ?? null,
+        reason: result.error ?? null
+      });
+      sendJson(res, result.ok ? (result.duplicate ? 200 : 201) : 422, result);
+    } catch (error) {
+      sendJson(res, 422, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  const audioSignalsMatch = url.pathname.match(/^\/v1\/audio\/calls\/([^/]+)\/signals$/);
+  if (req.method === "GET" && audioSignalsMatch) {
+    const permission = requirePermission(authService, auth.session, "media:signal");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const signals = audioCallManager.signals(audioSignalsMatch[1], auth.session.username, url.searchParams.get("after"));
+    if (!signals) return sendJson(res, 404, { error: "call_not_found" });
+    sendJson(res, 200, { ok: true, signals });
+    return;
+  }
+
+  if (req.method === "POST" && audioSignalsMatch) {
+    const permission = requirePermission(authService, auth.session, "media:signal");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    try {
+      const request = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
+      const result = audioCallManager.signal(audioSignalsMatch[1], auth.session.username, request);
+      securityAudit.record({
+        event: result.ok ? "audio_call_signal_recorded" : "audio_call_signal_rejected",
+        actor: auth.session.username,
+        callId: audioSignalsMatch[1],
+        signalType: request.type ?? null,
+        reason: result.error ?? null
+      });
+      sendJson(res, result.ok ? 202 : result.error === "call_not_found" ? 404 : 409, result);
+    } catch (error) {
+      sendJson(res, 422, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  const audioStateMatch = url.pathname.match(/^\/v1\/audio\/calls\/([^/]+)\/state$/);
+  if (req.method === "POST" && audioStateMatch) {
+    const permission = requirePermission(authService, auth.session, "media:signal");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    try {
+      const request = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
+      const previous = audioCallManager.get(audioStateMatch[1], auth.session.username);
+      const result = audioCallManager.updateState(audioStateMatch[1], auth.session.username, request);
+      securityAudit.record({
+        event: result.ok ? (previous?.state === result.call?.state ? "audio_call_metrics_updated" : "audio_call_state_changed") : "audio_call_state_rejected",
+        actor: auth.session.username,
+        callId: audioStateMatch[1],
+        from: previous?.state ?? null,
+        to: result.call?.state ?? request.state ?? null,
+        encrypted: result.call?.encryption?.validated ?? false,
+        reason: result.error ?? request.reason ?? null
+      });
+      sendJson(res, result.ok ? 200 : result.error === "call_not_found" ? 404 : 409, result);
+    } catch (error) {
+      sendJson(res, 422, { ok: false, error: error.message });
+    }
     return;
   }
 
@@ -1185,9 +1387,9 @@ async function route({
         const messageResult = chatStore.addWithResult({
           sender: actor,
           conversationId: attachment.conversationId,
-          text: attachment.caption || `Archivo: ${attachment.fileName}`,
-          kind: "FILE",
-          priority: "P3_FILE",
+          text: attachment.caption || (attachment.messageKind === "VOICE_NOTE" ? `Nota de voz: ${attachment.fileName}` : `Archivo: ${attachment.fileName}`),
+          kind: attachment.messageKind ?? "FILE",
+          priority: attachment.messageKind === "VOICE_NOTE" ? "P2_OPERATIONAL" : "P3_FILE",
           transport: attachment.delivery?.primary,
           idempotencyKey: `file-message-${attachment.id}`,
           delivery: attachment.delivery,
@@ -1246,7 +1448,7 @@ async function route({
       securityAudit.record({ event: "attachment_download_requested", actor, attachmentId: attachment.id, conversationId: attachment.conversationId });
       await sendFile(res, attachmentStore.contentFile(attachment.id), {
         contentType: attachment.mimeType,
-        disposition: `attachment; filename="${attachment.fileName.replace(/["\\]/g, "_")}"`
+        disposition: `${String(attachment.mimeType).startsWith("audio/") ? "inline" : "attachment"}; filename="${attachment.fileName.replace(/["\\]/g, "_")}"`
       });
     } catch (error) {
       sendJson(res, 422, { ok: false, error: error.message });
@@ -1276,7 +1478,7 @@ async function route({
     const messageRequest = JSON.parse(body);
     let result;
     try {
-      if (["AUDIO_SIGNAL", "VIDEO_SIGNAL"].includes(messageRequest.kind) && messageRequest.transport === "LORA") {
+      if (["AUDIO_SIGNAL", "VOICE_NOTE", "VIDEO_SIGNAL"].includes(messageRequest.kind) && messageRequest.transport === "LORA") {
         throw new Error("audio and video cannot use lora");
       }
       const communications = communicationsRuntime.latest ?? evaluateCommunicationsArchitecture(currentCommunicationsInputs({ backhaulConfigured }));
@@ -2650,8 +2852,22 @@ function attachmentReference(attachment) {
     sizeBytes: attachment.sizeBytes,
     sha256: attachment.sha256,
     status: attachment.status,
+    messageKind: attachment.messageKind ?? "FILE",
+    durationMs: attachment.durationMs ?? null,
     downloadUrl: `/v1/chat/attachments/${encodeURIComponent(attachment.id)}/content`
   };
+}
+
+function recordPttExpiry(pttFloorManager, securityAudit) {
+  const expired = pttFloorManager.consumeExpiredTransition();
+  if (!expired) return;
+  securityAudit.record({
+    event: "ptt_floor_lease_expired",
+    actor: expired.operatorId ?? "unknown",
+    leaseId: expired.leaseId ?? null,
+    reason: expired.reason,
+    mediaPlane: "SIGNALING_ONLY"
+  });
 }
 
 function finiteNumberOrNull(value) {

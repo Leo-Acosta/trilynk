@@ -60,7 +60,8 @@ class FileMissionRepository(context: Context) : MissionRepository {
     }
 
     private fun writeAtomically(file: File, content: String) {
-        val tempFile = file.parentFile.resolve("${file.name}.tmp")
+        val parent = checkNotNull(file.parentFile) { "Mission storage requires a parent directory" }
+        val tempFile = parent.resolve("${file.name}.tmp")
         tempFile.writeText(content)
         if (file.exists()) file.delete()
         tempFile.renameTo(file)

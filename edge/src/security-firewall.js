@@ -50,6 +50,9 @@ const MUTATING_PATHS = [
   /^\/v1\/media\/sessions\/[^/]+\/activate$/,
   /^\/v1\/media\/sessions\/[^/]+\/end$/,
   /^\/v1\/media\/health-check$/,
+  /^\/v1\/ptt\/floor\/(?:acquire|heartbeat|release)$/,
+  /^\/v1\/audio\/calls$/,
+  /^\/v1\/audio\/calls\/[^/]+\/(?:signals|state)$/,
   /^\/v1\/lora\/send$/,
   /^\/v1\/air\/commands$/
 ];
@@ -168,10 +171,12 @@ export function securityHeaders() {
     "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; child-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
     "cross-origin-opener-policy": "same-origin",
     "cross-origin-resource-policy": "same-origin",
+    "origin-agent-cluster": "?1",
     "referrer-policy": "no-referrer",
+    "x-robots-tag": "noindex, nofollow, noarchive",
     "x-content-type-options": "nosniff",
     "x-frame-options": "DENY",
-    "permissions-policy": "camera=(), microphone=(), geolocation=(self), accelerometer=(self), magnetometer=(self), gyroscope=(self), payment=(), usb=(), serial=()"
+    "permissions-policy": "camera=(), microphone=(self), geolocation=(self), accelerometer=(self), magnetometer=(self), gyroscope=(self), payment=(), usb=(), serial=()"
   };
 }
 

@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { sanitizePhysicalEvidence, validatePhysicalEvidence } from "./physical-evidence.js";
 
 export const FIELD_CHECKS = Object.freeze([
   { id: "local-api", label: "API local y almacenamiento", kind: "AUTOMATED" },
@@ -9,7 +10,12 @@ export const FIELD_CHECKS = Object.freeze([
   { id: "gps-physical", label: "GPS real en campo", kind: "PHYSICAL" },
   { id: "compass-physical", label: "Brujula y orientacion real", kind: "PHYSICAL" },
   { id: "tablet-layout", label: "Operacion en tablet", kind: "PHYSICAL" },
+  { id: "tablet-rotation", label: "Rotacion vertical y horizontal en tablet", kind: "PHYSICAL" },
   { id: "phone-layout", label: "Operacion en celular", kind: "PHYSICAL" },
+  { id: "phone-rotation", label: "Rotacion vertical y horizontal en celular", kind: "PHYSICAL" },
+  { id: "android-suspend-resume", label: "Suspension, reanudacion y estado durable Android", kind: "PHYSICAL" },
+  { id: "audio-bidirectional", label: "Audio bidireccional entre dispositivos", kind: "PHYSICAL" },
+  { id: "multi-device-lan", label: "Notebook, tablet y celular sobre LAN local", kind: "PHYSICAL" },
   { id: "network-recovery", label: "Perdida de red y recuperacion de cola", kind: "PHYSICAL" },
   { id: "authorized-central", label: "Central TAK autorizado con recibo", kind: "EXTERNAL" }
 ]);
@@ -58,18 +64,16 @@ export class FieldValidationStore {
     const status = String(input.status ?? "").toUpperCase();
     if (!CHECK_STATUSES.has(status)) return { ok: false, error: "invalid_field_check_status" };
     const source = String(input.source ?? "MANUAL").toUpperCase();
-    if (status === "PASS" && check.kind !== "AUTOMATED" && source === "AUTOMATED") {
-      return { ok: false, error: "physical_evidence_required" };
-    }
     const note = cleanText(input.note, 500);
-    if (status === "PASS" && check.kind !== "AUTOMATED" && note.length < 4) {
-      return { ok: false, error: "evidence_note_required" };
+    if (status === "PASS" && check.kind !== "AUTOMATED") {
+      const validation = validatePhysicalEvidence(check.id, source, input.evidence, note);
+      if (!validation.ok) return validation;
     }
     Object.assign(check, {
       status,
       note,
       source,
-      evidence: sanitizeEvidence(input.evidence),
+      evidence: check.kind === "AUTOMATED" ? sanitizeEvidence(input.evidence) : sanitizePhysicalEvidence(input.evidence),
       updatedAt: new Date().toISOString(),
       updatedBy: actor
     });

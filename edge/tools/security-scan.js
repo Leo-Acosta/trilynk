@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 const root = path.resolve(process.argv[2] ?? ".");
-const ignoredDirs = new Set([".git", "node_modules", "build", ".gradle", "data"]);
+const ignoredDirs = new Set([".git", ".toolchain", "node_modules", "build", ".gradle", "data"]);
 const suspicious = [
   /BEGIN (RSA |EC |OPENSSH |)PRIVATE KEY/,
   /AIza[0-9A-Za-z_-]{20,}/,

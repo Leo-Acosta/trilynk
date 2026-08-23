@@ -17,7 +17,10 @@ const ALLOWED_TYPES = new Map([
   ["text/plain", [".txt", ".log", ".csv"]],
   ["application/geo+json", [".geojson", ".json"]],
   ["application/gpx+xml", [".gpx"]],
-  ["application/zip", [".zip"]]
+  ["application/zip", [".zip"]],
+  ["audio/webm", [".webm"]],
+  ["audio/ogg", [".ogg"]],
+  ["audio/mp4", [".m4a", ".mp4"]]
 ]);
 
 export class SecureAttachmentStore {
@@ -206,6 +209,8 @@ function normalizeRequest(request) {
     conversationId: identifier(request.conversationId ?? "mission"),
     sender: identifier(request.sender ?? "operator-1"),
     caption: optionalText(request.caption, 160),
+    messageKind: normalizeMessageKind(request.messageKind),
+    durationMs: normalizeDuration(request.durationMs),
     fileName,
     mimeType,
     sizeBytes,
@@ -222,7 +227,20 @@ function publicAttachment(value) {
 }
 
 function stableMetadata(value) {
-  return JSON.stringify([value.id, value.conversationId, value.sender, value.fileName, value.mimeType, value.sizeBytes, value.sha256, value.chunkSize, value.chunkCount]);
+  return JSON.stringify([value.id, value.conversationId, value.sender, value.fileName, value.mimeType, value.sizeBytes, value.sha256, value.chunkSize, value.chunkCount, value.messageKind ?? "FILE", value.durationMs ?? null]);
+}
+
+function normalizeMessageKind(value) {
+  const normalized = String(value ?? "FILE").toUpperCase();
+  if (!["FILE", "VOICE_NOTE"].includes(normalized)) throw new Error("invalid_attachment_message_kind");
+  return normalized;
+}
+
+function normalizeDuration(value) {
+  if (value == null || value === "") return null;
+  const duration = Number(value);
+  if (!Number.isInteger(duration) || duration < 100 || duration > 60_000) throw new Error("invalid_voice_note_duration");
+  return duration;
 }
 
 function safeFileName(value) {

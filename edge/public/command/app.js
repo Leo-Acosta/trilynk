@@ -40,10 +40,17 @@ import {
   evaluatePntConfidence,
   PNT_STATUS
 } from "./pnt-domain.js";
+import { CONTEXT_ACTION_IDS, deriveContextCapabilities } from "./context-actions.js";
+import {
+  createPwaLifecycleController,
+  evaluateUpdateReadiness
+} from "./pwa-lifecycle.js";
 
-const CLIENT_BUILD = "gate-09-4-stability-checkpoint-1";
+const CLIENT_BUILD = "gate-15-physical-resilience-1";
 const ATTACHMENT_MAX_BYTES = 50 * 1024 * 1024;
 const ATTACHMENT_CHUNK_BYTES = 128 * 1024;
+const VOICE_NOTE_MAX_DURATION_MS = 60_000;
+const PTT_HEARTBEAT_MS = 5_000;
 const MAP_STATUS_RETRY_DELAYS_MS = [0, 400, 1200];
 const MAP_RENDER_RETRY_DELAYS_MS = [0, 600, 1600];
 
@@ -69,6 +76,11 @@ const endpoints = {
   media: "/v1/media/status",
   mediaHealth: "/v1/media/health-check",
   mediaSessions: "/v1/media/sessions",
+  ptt: "/v1/ptt/status",
+  pttAcquire: "/v1/ptt/floor/acquire",
+  pttHeartbeat: "/v1/ptt/floor/heartbeat",
+  pttRelease: "/v1/ptt/floor/release",
+  audioCalls: "/v1/audio/calls",
   chat: "/v1/chat/messages",
   chatConversations: "/v1/chat/conversations",
   chatAttachments: "/v1/chat/attachments",
@@ -90,6 +102,7 @@ const endpoints = {
   communicationsEvaluate: "/v1/communications/evaluate",
   securityAudit: "/v1/security/audit",
   securityAuditExport: "/v1/security/audit/export",
+  securityObservability: "/v1/security/observability",
   modules: "/v1/modules/status",
   air: "/v1/air/status",
   telemetry: "/v1/air/telemetry",
@@ -119,6 +132,47 @@ let lastVerifiedOperation = null;
 let operationalGeoJsonCache = null;
 let operationalGeoJsonUrl = "";
 const pendingUiActions = new Set();
+const voiceNoteState = {
+  state: "IDLE",
+  recorder: null,
+  stream: null,
+  chunks: [],
+  startedAt: 0,
+  durationMs: 0,
+  mimeType: null,
+  timer: null,
+  autoStop: null,
+  discard: false,
+  operationId: 0
+};
+const pttClientState = {
+  state: "IDLE",
+  leaseId: null,
+  leaseToken: null,
+  heartbeat: null,
+  pointerId: null,
+  requestInFlight: false,
+  holdRequested: false
+};
+const audioCallState = {
+  call: null,
+  peer: null,
+  localStream: null,
+  remoteStream: null,
+  signalCursor: 0,
+  pendingIce: [],
+  pendingOffer: null,
+  pollTimer: null,
+  statsTimer: null,
+  reconnectTimer: null,
+  reconnectAttempts: 0,
+  lastStats: null,
+  metrics: null,
+  mediaOperationId: 0,
+  mediaRequestPending: false,
+  detail: "Disponible entre operadores autenticados en la red IP local."
+};
+const physicalProbeState = restorePhysicalProbeState();
 
 async function runUiActionOnce(key, buttonIds, action) {
   if (pendingUiActions.has(key)) {
@@ -153,6 +207,11 @@ let planAddMode = false;
 let planMoveMode = false;
 let selectedPlanWaypointId = null;
 let selectedEntityId = null;
+let contextActionPanelOpen = false;
+let contextActionReturnFocus = null;
+let pwaStatusPanelOpen = false;
+let pwaStatusReturnFocus = null;
+let pwaRuntimeState = {};
 let cartographySearchResults = [];
 const enabledEntityLayers = new Set(["OPERATOR", "TEAM", "RELAY", "VEHICLE", "SENSOR", "ASSET", "TRACKS"]);
 let lastRecoverySnapshot = null;
@@ -222,6 +281,19 @@ const responsiveShell = createResponsiveShell({
     planOfflineMap.resize();
   }
 });
+const pwaLifecycle = createPwaLifecycleController({
+  build: CLIENT_BUILD,
+  captureSnapshot: capturePwaRuntimeSnapshot,
+  onRestore: restorePwaRuntimeSnapshot,
+  onState: renderPwaRuntimeState,
+  onUpdateReady: () => toast("Actualizacion PWA lista. Revise el estado antes de aplicarla."),
+  updateReadiness: () => evaluateUpdateReadiness({
+    planDraftDirty,
+    voiceRecording: voiceNoteState.state === "RECORDING",
+    pttHeld: !["IDLE", "RELEASED", "EXPIRED"].includes(pttClientState.state),
+    callActive: Boolean(audioCallState.call && !["ENDED", "FAILED"].includes(audioCallState.call.state))
+  })
+});
 
 document.querySelectorAll(".nav-button").forEach((button) => {
   button.addEventListener("click", () => showView(button.dataset.view));
@@ -261,6 +333,18 @@ document.querySelectorAll("[data-entity-layer]").forEach((input) => {
   });
 });
 document.getElementById("refresh").addEventListener("click", refresh);
+document.getElementById("context-action-toggle").addEventListener("click", (event) => openContextActionPanel({ trigger: event.currentTarget }));
+document.getElementById("context-action-close").addEventListener("click", () => closeContextActionPanel({ restoreFocus: true }));
+document.getElementById("context-action-list").addEventListener("click", handleContextAction);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && contextActionPanelOpen) {
+    event.preventDefault();
+    closeContextActionPanel({ restoreFocus: true });
+  } else if (event.key === "Escape" && pwaStatusPanelOpen) {
+    event.preventDefault();
+    closePwaStatusPanel({ restoreFocus: true });
+  }
+});
 document.getElementById("toggle-auto").addEventListener("click", toggleAuto);
 document.getElementById("login-form").addEventListener("submit", login);
 document.getElementById("logout").addEventListener("click", logout);
@@ -337,13 +421,22 @@ document.getElementById("conversation-list").addEventListener("click", selectCon
 document.getElementById("chat-messages").addEventListener("click", recordMessageReceipt);
 document.getElementById("attachment-form").addEventListener("submit", uploadSecureAttachment);
 document.getElementById("attachment-list").addEventListener("click", handleAttachmentAction);
+document.getElementById("voice-note-toggle").addEventListener("click", toggleVoiceNoteRecording);
+document.getElementById("voice-note-cancel").addEventListener("click", discardVoiceNoteRecording);
+document.getElementById("audio-call-start").addEventListener("click", startAudioCall);
+document.getElementById("audio-call-answer").addEventListener("click", answerAudioCall);
+document.getElementById("audio-call-end").addEventListener("click", () => endAudioCall("operator_hangup"));
 document.getElementById("mission-record-form").addEventListener("submit", addMissionRecord);
 document.getElementById("open-chat").addEventListener("click", focusChat);
 document.getElementById("quick-text").addEventListener("click", sendQuickText);
-document.getElementById("quick-audio").addEventListener("click", createAudioSession);
+configurePttButton(document.getElementById("quick-audio"));
 document.getElementById("quick-video").addEventListener("click", createVideoSession);
 document.getElementById("quick-audio-video").addEventListener("click", createAudioSession);
 document.getElementById("quick-video-map").addEventListener("click", openVideoOnMap);
+document.getElementById("pwa-status-toggle").addEventListener("click", togglePwaStatusPanel);
+document.getElementById("pwa-status-close").addEventListener("click", closePwaStatusPanel);
+document.getElementById("pwa-install").addEventListener("click", installPrivatePwa);
+document.getElementById("pwa-apply-update").addEventListener("click", applyPwaUpdate);
 document.getElementById("video-start-session").addEventListener("click", createVideoSession);
 document.getElementById("video-open-map").addEventListener("click", openVideoOnMap);
 document.getElementById("video-reconnect").addEventListener("click", verifyVideoLink);
@@ -380,27 +473,50 @@ document.querySelectorAll(".touch-keyboard button").forEach((button) => {
   button.addEventListener("click", () => handleTouchKeyboard(button));
 });
 
-showView("overview");
+const restoredRuntime = pwaLifecycle.start();
+physicalProbeState.durableStateRestored = Boolean(restoredRuntime);
+capturePhysicalOrientation();
+showView(restoredRuntime?.view ?? "overview");
 initialize();
 setInterval(tickAirEnduranceClock, 1000);
 setInterval(refreshGpsFreshness, 1000);
 setInterval(refreshPntConfidence, 1000);
+setInterval(pollAudioCallDiscovery, 2000);
 setInterval(checkClientBuild, 30_000);
 compassState.watchdog = setInterval(refreshCompassFreshness, 1000);
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
+    if (physicalProbeState.suspendObserved) physicalProbeState.resumeObserved = true;
+    physicalProbeState.lastResumeAt = new Date().toISOString();
+    persistPhysicalProbeState();
     refreshGpsFreshness();
     resumeCompassAfterVisibility();
   } else {
+    physicalProbeState.suspendObserved = true;
+    physicalProbeState.lastSuspendAt = new Date().toISOString();
+    persistPhysicalProbeState();
+    persistCriticalStateForLifecycle("visibility_hidden");
     pauseCompassForVisibility();
+    releasePttFloor({ reason: "visibility_hidden", silent: true });
+    if (voiceNoteState.state === "RECORDING") stopVoiceNoteRecording({ send: true, reason: "visibility_hidden" });
+    if (audioCallState.call && !["ENDED", "FAILED"].includes(audioCallState.call.state)) {
+      endAudioCall("visibility_hidden");
+    }
   }
 });
-window.addEventListener("orientationchange", handleCompassScreenRotation, { passive: true });
-screen.orientation?.addEventListener?.("change", handleCompassScreenRotation);
-window.addEventListener("pagehide", releaseCompassResources, { once: true });
+window.addEventListener("orientationchange", () => { handleCompassScreenRotation(); capturePhysicalOrientation(); }, { passive: true });
+screen.orientation?.addEventListener?.("change", () => { handleCompassScreenRotation(); capturePhysicalOrientation(); });
+window.addEventListener("offline", () => { physicalProbeState.wanOfflineObserved = true; persistPhysicalProbeState(); });
+window.addEventListener("online", () => { if (physicalProbeState.wanOfflineObserved) physicalProbeState.recovered = true; persistPhysicalProbeState(); });
+window.addEventListener("pagehide", () => {
+  persistCriticalStateForLifecycle("pagehide");
+  releaseCompassResources();
+  releasePttFloor({ reason: "pagehide", silent: true, keepalive: true });
+  releaseVoiceNoteResources();
+  cleanupAudioCallMedia();
+});
 
 async function initialize() {
-  registerServiceWorker();
   await checkClientBuild();
   const session = await loadJson(endpoints.session, { silentAuth: true });
   if (session?.session) {
@@ -418,6 +534,11 @@ async function checkClientBuild() {
     if (!response.ok) return;
     const manifest = await response.json();
     if (manifest.build === CLIENT_BUILD) return;
+    if (navigator.serviceWorker?.controller) {
+      navigator.serviceWorker.ready.then((registration) => registration.update()).catch(() => {});
+      toast("Actualizacion detectada. Se descargara sin interrumpir esta operacion.");
+      return;
+    }
     if (planDraftDirty) {
       toast("Actualizacion disponible. Guarde o descarte el borrador antes de recargar.");
       return;
@@ -442,6 +563,8 @@ async function performRefresh() {
   const sessionPayload = await loadJson(endpoints.session, { silentAuth: true });
   if (!sessionPayload?.session) return false;
   setSession(sessionPayload.session);
+  physicalProbeState.localCoreReachable = true;
+  persistPhysicalProbeState();
   state.session = sessionPayload;
 
   const mapsPayload = await loadMapStatusResilient();
@@ -475,6 +598,9 @@ async function performRefresh() {
           "pntAudit",
           "communicationsEvaluate",
           "mediaHealth",
+          "pttAcquire",
+          "pttHeartbeat",
+          "pttRelease",
           "securityAuditExport"
         ].includes(key))
         .map(async ([key, url]) => {
@@ -597,6 +723,7 @@ async function renderAll() {
   renderOfflineSync();
   renderOperationHistory();
   renderAuditConsole();
+  renderPrivacyObservability();
   renderFieldValidation();
   renderDeploymentDrill();
   renderReleaseReadiness();
@@ -604,7 +731,7 @@ async function renderAll() {
 
 function renderFieldValidation() {
   const campaign = state.fieldValidation?.campaign;
-  const summary = campaign?.summary ?? { pass: 0, pending: 10, fail: 0, blocked: 0, ready: false };
+  const summary = campaign?.summary ?? { pass: 0, pending: 15, fail: 0, blocked: 0, ready: false };
   setText("field-campaign-status", humanizePolicyStep(campaign?.status ?? "NOT_STARTED"));
   setText("field-pass", String(summary.pass ?? 0));
   setText("field-pending", String(summary.pending ?? 0));
@@ -612,22 +739,25 @@ function renderFieldValidation() {
   setText("field-blocked", String(summary.blocked ?? 0));
   setText("field-readiness-note", summary.ready
     ? "Todos los controles tienen evidencia. La campana puede cerrarse."
-    : `${summary.pass ?? 0}/${summary.total ?? 10} controles aprobados. No declarar despliegue validado.`);
+    : `${summary.pass ?? 0}/${summary.total ?? 15} controles aprobados. No declarar despliegue validado.`);
   const checks = campaign?.checks ?? [];
-  setHtml("field-check-list", checks.length ? checks.map((check) => `
-    <article class="field-check-row" data-field-check="${escapeHtml(check.id)}">
+  setHtml("field-check-list", checks.length ? checks.map((check) => {
+    const automatic = check.kind === "AUTOMATED";
+    return `
+    <article class="field-check-row" data-field-check="${escapeHtml(check.id)}" data-field-kind="${escapeHtml(check.kind)}">
       <div class="field-check-title">
         <span class="badge ${check.status === "PASS" ? "ok" : check.status === "FAIL" ? "bad" : "warn"}">${escapeHtml(check.status)}</span>
         <strong>${escapeHtml(check.label)}</strong>
         <small>${escapeHtml(check.kind)}</small>
       </div>
-      <select data-field-status aria-label="Estado ${escapeHtml(check.label)}">
+      <select data-field-status aria-label="Estado ${escapeHtml(check.label)}"${automatic ? " disabled" : ""}>
         ${["PENDING", "PASS", "FAIL", "BLOCKED"].map((status) => `<option value="${status}"${status === check.status ? " selected" : ""}>${status}</option>`).join("")}
       </select>
-      <input data-field-note maxlength="500" value="${escapeHtml(check.note ?? "")}" placeholder="Evidencia, dispositivo, resultado y observacion">
-      <button class="button" type="button" data-field-save>Guardar</button>
+      <input data-field-note maxlength="500" value="${escapeHtml(check.note ?? "")}" placeholder="Evidencia, dispositivo, resultado y observacion"${automatic ? " disabled" : ""}>
+      <button class="button" type="button" data-field-save${automatic ? " disabled" : ""}>${automatic ? "Automatico" : "Guardar"}</button>
       <small class="field-check-meta">${escapeHtml(check.updatedAt ?? "Sin ejecutar")} / ${escapeHtml(check.updatedBy ?? "--")}</small>
-    </article>`).join("") : '<div class="item">Inicie una campana de validacion.</div>');
+    </article>`;
+  }).join("") : '<div class="item">Inicie una campana de validacion.</div>');
   const gps = locationState.current;
   setHtml("field-live-evidence", `
     <span><small>Viewport</small><strong>${window.innerWidth} x ${window.innerHeight}</strong></span>
@@ -654,24 +784,17 @@ async function runAutomaticFieldValidation() {
 
 async function saveFieldCheck(event) {
   const button = event.target.closest("[data-field-save]");
-  if (!button) return;
+  if (!button || button.disabled) return;
   const row = button.closest("[data-field-check]");
   const id = row.dataset.fieldCheck;
   const status = row.querySelector("[data-field-status]").value;
   const note = row.querySelector("[data-field-note]").value;
-  const evidence = {
-    viewport: `${window.innerWidth}x${window.innerHeight}`,
-    platform: navigator.userAgentData?.platform ?? navigator.platform ?? "unknown",
-    gpsMode: locationState.mode,
-    gpsAccuracy: locationState.current?.accuracy ?? "none",
-    compassMode: compassState.mode,
-    syncMode: state.sync?.mode ?? "LOCAL_ONLY"
-  };
+  const evidence = currentDeviceEvidence();
   const response = await postJson(`/v1/field-validation/checks/${encodeURIComponent(id)}`, {
     status,
     note,
     evidence,
-    source: "PHYSICAL"
+    source: row.dataset.fieldKind === "EXTERNAL" ? "EXTERNAL" : "PHYSICAL"
   }, { method: "PATCH" });
   toast(response.ok ? "Evidencia registrada" : `Registro rechazado: ${response.error}`);
   await refresh();
@@ -685,15 +808,15 @@ async function completeFieldValidation() {
 
 function renderDeploymentDrill() {
   const drill = state.deploymentDrill?.drill;
-  const summary = drill?.summary ?? { pass: 0, pending: 11, fail: 0, blocked: 0, total: 11, ready: false };
+  const summary = drill?.summary ?? { pass: 0, pending: 16, fail: 0, blocked: 0, total: 16, ready: false };
   setText("drill-status", humanizePolicyStep(drill?.status ?? "NOT_STARTED"));
   setText("drill-pass", String(summary.pass ?? 0));
   setText("drill-pending", String(summary.pending ?? 0));
   setText("drill-fail", String(summary.fail ?? 0));
   setText("drill-blocked", String(summary.blocked ?? 0));
   setText("drill-note", summary.ready
-    ? "Las once puertas tienen evidencia. El ensayo puede cerrarse."
-    : `${summary.pass ?? 0}/${summary.total ?? 11} puertas aprobadas. La validacion fisica no se infiere desde datos demo.`);
+    ? "Las dieciseis puertas tienen evidencia. El ensayo puede cerrarse."
+    : `${summary.pass ?? 0}/${summary.total ?? 16} puertas aprobadas. La validacion fisica no se infiere desde datos demo.`);
 
   const steps = drill?.steps ?? [];
   setHtml("drill-step-list", steps.length ? steps.map((step) => {
@@ -727,10 +850,19 @@ function renderDeploymentDrill() {
 
 function currentDeviceEvidence() {
   const gps = locationState.current;
+  const deviceClass = classifyPhysicalDevice();
+  const syncCounts = state.sync?.summary?.counts ?? {};
+  const audioConnected = audioCallState.peer?.connectionState === "connected";
   return {
     viewport: `${window.innerWidth}x${window.innerHeight}`,
     platform: navigator.userAgentData?.platform ?? navigator.platform ?? "unknown",
     userAgent: navigator.userAgent,
+    deviceClass,
+    orientation: screen.orientation?.type ?? (window.innerWidth >= window.innerHeight ? "landscape" : "portrait"),
+    observedOrientations: [...physicalProbeState.observedOrientations].join(","),
+    secureContext: window.isSecureContext,
+    standalone: window.matchMedia?.("(display-mode: standalone)")?.matches === true,
+    serviceWorkerControlled: Boolean(navigator.serviceWorker?.controller),
     gpsMode: locationState.mode,
     latitude: Number.isFinite(gps?.lat) ? Number(gps.lat.toFixed(7)) : null,
     longitude: Number.isFinite(gps?.lon) ? Number(gps.lon.toFixed(7)) : null,
@@ -739,9 +871,51 @@ function currentDeviceEvidence() {
     heading: Number.isFinite(compassState.heading) ? Number(compassState.heading) : null,
     compassAccuracy: Number.isFinite(compassState.accuracy) ? Number(compassState.accuracy) : null,
     online: navigator.onLine,
+    suspendObserved: physicalProbeState.suspendObserved,
+    resumeObserved: physicalProbeState.resumeObserved,
+    durableStateRestored: physicalProbeState.durableStateRestored,
+    localCoreReachable: physicalProbeState.localCoreReachable,
+    wanOfflineObserved: physicalProbeState.wanOfflineObserved,
+    recovered: physicalProbeState.recovered,
+    queuedOperations: Number(syncCounts.PENDING ?? 0) + Number(syncCounts.RETRY ?? 0),
+    duplicates: Number(syncCounts.CONFLICT ?? 0),
+    lost: Number(syncCounts.FAILED ?? 0),
+    audioMode: audioConnected && audioCallState.metrics ? "REAL" : "UNVERIFIED",
+    bidirectional: audioConnected && Number(audioCallState.metrics?.bitrateKbps ?? 0) > 0,
+    peerCount: audioConnected ? 2 : 1,
+    deviceCount: Number(sessionStorage.getItem("trilynk.physical.deviceCount") ?? 1),
     centralMode: state.sync?.mode ?? state.deploymentDrill?.sync?.mode ?? "LOCAL_ONLY",
     capturedAt: new Date().toISOString()
   };
+}
+
+function classifyPhysicalDevice() {
+  const shortest = Math.min(window.screen?.width ?? window.innerWidth, window.screen?.height ?? window.innerHeight);
+  const touch = navigator.maxTouchPoints > 0;
+  if (!touch) return "NOTEBOOK";
+  return shortest >= 600 ? "TABLET" : "PHONE";
+}
+
+function restorePhysicalProbeState() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem("trilynk.physical.probe") ?? "{}");
+    return { observedOrientations: new Set(saved.observedOrientations ?? []), suspendObserved: false, resumeObserved: false, durableStateRestored: false, localCoreReachable: false, wanOfflineObserved: false, recovered: false, ...saved, observedOrientations: new Set(saved.observedOrientations ?? []) };
+  } catch {
+    return { observedOrientations: new Set(), suspendObserved: false, resumeObserved: false, durableStateRestored: false, localCoreReachable: false, wanOfflineObserved: false, recovered: false };
+  }
+}
+
+function capturePhysicalOrientation() {
+  physicalProbeState.observedOrientations.add(screen.orientation?.type ?? (window.innerWidth >= window.innerHeight ? "landscape" : "portrait"));
+  persistPhysicalProbeState();
+}
+
+function persistPhysicalProbeState() {
+  try {
+    sessionStorage.setItem("trilynk.physical.probe", JSON.stringify({ ...physicalProbeState, observedOrientations: [...physicalProbeState.observedOrientations] }));
+  } catch {
+    // La evidencia en memoria sigue disponible aunque el navegador limite sessionStorage.
+  }
 }
 
 async function startDeploymentDrill() {
@@ -870,11 +1044,123 @@ function renderOperationalEntities() {
   });
   const selected = all.find((entity) => entity.id === selectedEntityId);
   renderOperationalEntityDetail(selected);
+  renderContextActionPanel();
 }
 
 function selectOperationalEntity(entityId) {
   selectedEntityId = entityId;
   renderOperationalEntities();
+  openContextActionPanel({ trigger: document.activeElement });
+}
+
+function selectedOperationalEntity() {
+  return (state.entities?.entities ?? []).find((entity) => entity.id === selectedEntityId) ?? null;
+}
+
+function currentContextCapabilities() {
+  return deriveContextCapabilities({
+    entity: selectedOperationalEntity(),
+    session: currentSession,
+    links: {
+      ip: state.ip?.status,
+      lora: state.lora?.status
+    },
+    taskModuleAvailable: false
+  });
+}
+
+function renderContextActionPanel() {
+  const model = currentContextCapabilities();
+  const entity = selectedOperationalEntity();
+  setText("context-action-title", model.context.entityName.toUpperCase());
+  setText("context-action-subtitle", entity
+    ? `${entity.type} · ${entity.source} · ${entity.status}`
+    : "Seleccione un operador o activo verificable en el mapa.");
+  setHtml("context-action-evidence", `
+    <span>ESTADO<strong>${escapeHtml(model.context.entityStatus)}</strong></span>
+    <span>RUTA<strong>${escapeHtml(model.context.transportMode)}</strong></span>
+    <span>PROCEDENCIA<strong>${escapeHtml(String(entity?.source ?? "NONE"))}</strong></span>
+    <span>PNT<strong>${escapeHtml(String(entity?.confidence?.label ?? "NINGUNA"))}</strong></span>`);
+  setHtml("context-action-list", model.actions.map((item) => `
+    <button class="context-action-item" type="button" data-context-action="${escapeHtml(item.id)}" ${item.enabled ? "" : "disabled"} aria-describedby="context-action-help-${escapeHtml(item.id)}">
+      <strong>${escapeHtml(item.label)}</strong>
+      <span class="context-action-state">${item.enabled ? "DISPONIBLE" : "BLOQUEADO"}</span>
+      <small id="context-action-help-${escapeHtml(item.id)}">${escapeHtml(item.detail)}</small>
+    </button>`).join(""));
+  const toggle = document.getElementById("context-action-toggle");
+  toggle?.setAttribute("aria-expanded", String(contextActionPanelOpen));
+  if (toggle) toggle.disabled = !entity;
+}
+
+function openContextActionPanel({ trigger = null } = {}) {
+  if (!selectedOperationalEntity()) {
+    renderContextActionPanel();
+    toast("Seleccione primero un operador o activo verificable en el mapa.");
+    return;
+  }
+  contextActionReturnFocus = trigger instanceof HTMLElement ? trigger : document.activeElement;
+  contextActionPanelOpen = true;
+  const panel = document.getElementById("context-action-panel");
+  panel.hidden = false;
+  renderContextActionPanel();
+  requestAnimationFrame(() => panel.querySelector("button:not(:disabled)")?.focus({ preventScroll: true }));
+}
+
+function closeContextActionPanel({ restoreFocus = false } = {}) {
+  contextActionPanelOpen = false;
+  const panel = document.getElementById("context-action-panel");
+  panel.hidden = true;
+  document.getElementById("context-action-toggle")?.setAttribute("aria-expanded", "false");
+  if (restoreFocus && contextActionReturnFocus?.isConnected) contextActionReturnFocus.focus({ preventScroll: true });
+}
+
+function handleContextAction(event) {
+  const button = event.target.closest("[data-context-action]");
+  if (!button || button.disabled) return;
+  const actionId = button.dataset.contextAction;
+  const model = currentContextCapabilities();
+  const action = model.actions.find((candidate) => candidate.id === actionId);
+  const entity = selectedOperationalEntity();
+  if (!action?.enabled || !entity) return;
+
+  if (actionId === CONTEXT_ACTION_IDS.CLOSE) return closeContextActionPanel({ restoreFocus: true });
+  closeContextActionPanel();
+  if (actionId === CONTEXT_ACTION_IDS.LOCATION) {
+    showView("overview");
+    offlineMap.center(entity);
+    toast(`${entity.name}: ${action.detail}`);
+    return;
+  }
+  if (actionId === CONTEXT_ACTION_IDS.MESSAGE) {
+    showView("operations");
+    const input = document.getElementById("message-input");
+    if (!input.value.trim()) input.value = `@${entity.name} `;
+    const brief = document.querySelector('#chat-form input[name="allowBriefFallback"]');
+    brief.checked = model.context.transportMode === "LORA_ONLY";
+    saveCurrentMessageDraft();
+    input.focus({ preventScroll: true });
+    toast("Mensaje preparado; revise y confirme antes de enviar.");
+    return;
+  }
+  if (actionId === CONTEXT_ACTION_IDS.CALL) {
+    showView("operations");
+    setInputValue("audio-call-target", entity.name);
+    document.getElementById("audio-call-start")?.focus({ preventScroll: true });
+    toast("Destino cargado; la llamada aun no fue iniciada.");
+    return;
+  }
+  if (actionId === CONTEXT_ACTION_IDS.FILE) {
+    showView("operations");
+    const transfer = document.getElementById("attachment-transfer");
+    transfer.open = true;
+    document.getElementById("attachment-file")?.focus({ preventScroll: true });
+    toast("Transferencia preparada; seleccione y confirme el archivo.");
+    return;
+  }
+  if (actionId === CONTEXT_ACTION_IDS.SOS) {
+    showView("sos");
+    toast("Gestion SOS abierta; ninguna alerta fue transmitida.");
+  }
 }
 
 function renderOperationalEntityDetail(entity) {
@@ -1720,10 +2006,27 @@ function renderPlan() {
 function renderVoiceStatus() {
   setText("voice-ip-state", state.ip?.status ?? "--");
   setText("voice-lora-state", state.lora?.status ?? "--");
-  setText("voice-ptt-state", state.media?.pttAudio ?? "--");
+  const floor = state.ptt?.floor ?? state.media?.pttFloor ?? {};
+  const ownFloor = floor.operatorId && floor.operatorId === operatorId();
+  const effectiveState = pttClientState.state !== "IDLE" ? pttClientState.state : floor.state ?? "IDLE";
+  setText("voice-ptt-state", effectiveState === "GRANTED" ? "TURNO" : effectiveState);
+  setText("ptt-floor-label", effectiveState === "GRANTED" ? (ownFloor || pttClientState.leaseId ? "TURNO PROPIO" : "OCUPADO") : effectiveState === "REQUESTING_FLOOR" ? "SOLICITANDO" : "TURNO LIBRE");
+  setText("ptt-floor-state", effectiveState === "GRANTED" ? "HOLD" : "PTT");
+  setText("ptt-floor-detail", effectiveState === "GRANTED"
+    ? `${floor.transportType ?? "HALOW_IP"} · lease ${formatDurationMs(floor.remainingMs)} · SOLO TURNO / SIN AUDIO`
+    : "Mantener para solicitar turno. Solo señalizacion: PTT no transporta audio.");
+  const button = document.getElementById("quick-audio");
+  button?.classList.toggle("is-requesting", effectiveState === "REQUESTING_FLOOR");
+  button?.classList.toggle("is-granted", effectiveState === "GRANTED" && (ownFloor || pttClientState.leaseId));
+  button?.classList.toggle("is-busy", effectiveState === "GRANTED" && !ownFloor && !pttClientState.leaseId);
+  button?.classList.toggle("is-failed", effectiveState === "FAILED");
+  if (button) button.disabled = effectiveState === "GRANTED" && !ownFloor && !pttClientState.leaseId;
   setText("voice-ack-state", state.chat?.messages?.length ? "REG." : "LOCAL");
   setText("voice-session-state", currentSession ? "ACTIVA" : "NO");
   setText("voice-csrf-state", csrfToken ? "ACTIVO" : "NO");
+  renderVoiceNoteRecorder();
+  reconcileAudioCalls();
+  renderAudioCallStatus();
 }
 
 function renderVideoStatus() {
@@ -2621,8 +2924,10 @@ function messageDeliveryPresentation(message) {
 
 function renderAttachmentCard(attachment) {
   const hash = String(attachment.sha256 ?? "");
+  const isVoiceNote = attachment.messageKind === "VOICE_NOTE" && String(attachment.mimeType ?? "").startsWith("audio/");
   return `<div class="message-attachment">
-    <div><strong>${escapeHtml(attachment.fileName ?? "Archivo")}</strong><small>${formatBytes(attachment.sizeBytes)} · SHA ${escapeHtml(hash.slice(0, 12))}...</small></div>
+    <div><strong>${escapeHtml(isVoiceNote ? "Nota de voz" : attachment.fileName ?? "Archivo")}</strong><small>${isVoiceNote ? `${formatDurationMs(attachment.durationMs)} · ` : ""}${formatBytes(attachment.sizeBytes)} · SHA ${escapeHtml(hash.slice(0, 12))}...</small></div>
+    ${isVoiceNote && attachment.downloadUrl ? `<audio controls preload="metadata" src="${escapeHtml(attachment.downloadUrl)}"></audio>` : ""}
     ${attachment.downloadUrl ? `<a class="button secondary" href="${escapeHtml(attachment.downloadUrl)}" download>Descargar</a>` : ""}
   </div>`;
 }
@@ -2973,6 +3278,45 @@ function renderAuditConsole() {
   `);
 }
 
+function renderPrivacyObservability() {
+  const payload = state.securityObservability ?? {};
+  const privacy = payload.privacy ?? {};
+  const metrics = payload.observability ?? {};
+  const integrity = payload.audit?.integrity ?? {};
+  const risks = privacy.risks ?? [];
+  setText("privacy-operational-state", privacy.operationalStatus ?? "SIN DATOS");
+  setText("obs-request-count", String(metrics.requests ?? "--"));
+  setText("obs-average-latency", Number.isFinite(metrics.averageDurationMs) ? `${metrics.averageDurationMs} ms` : "--");
+  setText("obs-server-errors", String(metrics.statusClasses?.["5xx"] ?? "--"));
+  setText("obs-inflight", String(metrics.inFlight ?? "--"));
+  setText("obs-audit-state", integrity.ok ? "INTEGRA" : "REVISAR");
+
+  const controls = [
+    ["CSRF en mutaciones", privacy.session?.csrfRequiredForMutation],
+    ["Cookie HttpOnly", privacy.session?.httpOnlyCookie],
+    ["SameSite Strict", privacy.session?.sameSite === "Strict"],
+    ["Auditoria encadenada", privacy.storage?.auditAppendOnlyHashChain],
+    ["Secretos fuera de auditoria", privacy.storage?.secretsPersistedInAudit === false],
+    ["Payloads fuera de metricas", metrics.privacy?.bodiesCollected === false]
+  ];
+  setHtml("privacy-control-list", controls.map(([label, active]) => `
+    <div class="health-check ${active ? "ready" : "blocked"}">
+      <span>${escapeHtml(label)}</span><strong>${active ? "ACTIVO" : "REVISAR"}</strong>
+    </div>
+  `).join(""));
+  setHtml("privacy-risk-list", risks.length ? risks.map((risk) => `
+    <div class="health-alert warning"><strong>${escapeHtml(humanizePrivacyRisk(risk))}</strong></div>
+  `).join("") : '<div class="health-alert ready"><strong>Sin limites declarados</strong></div>');
+}
+
+function humanizePrivacyRisk(risk) {
+  return ({
+    DEFAULT_LOCAL_CREDENTIALS: "Cambiar credenciales locales iniciales",
+    LOCAL_HTTP_NO_TLS: "HTTP local sin TLS",
+    DATA_AT_REST_NOT_ENCRYPTED: "Datos locales sin cifrado en reposo"
+  })[risk] ?? String(risk).replaceAll("_", " ");
+}
+
 function renderAuditEventOptions(events) {
   const select = document.getElementById("audit-event-filter");
   if (!select) return;
@@ -3079,6 +3423,652 @@ function cancelSosVisual() {
   toast("Cancelacion visual: requiere PIN/rol en fase posterior");
 }
 
+function configurePttButton(button) {
+  if (!button) return;
+  button.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || button.disabled) return;
+    event.preventDefault();
+    pttClientState.pointerId = event.pointerId;
+    pttClientState.holdRequested = true;
+    button.setPointerCapture?.(event.pointerId);
+    acquirePttFloor();
+  });
+  const releasePointer = (event) => {
+    if (pttClientState.pointerId != null && event.pointerId !== pttClientState.pointerId) return;
+    event.preventDefault();
+    pttClientState.pointerId = null;
+    pttClientState.holdRequested = false;
+    releasePttFloor({ reason: event.type });
+  };
+  button.addEventListener("pointerup", releasePointer);
+  button.addEventListener("pointercancel", releasePointer);
+  button.addEventListener("lostpointercapture", () => {
+    pttClientState.holdRequested = false;
+    if (pttClientState.leaseId && pttClientState.state !== "RELEASING") releasePttFloor({ reason: "pointer_capture_lost" });
+  });
+  button.addEventListener("keydown", (event) => {
+    if (!["Enter", " "].includes(event.key) || event.repeat) return;
+    event.preventDefault();
+    pttClientState.holdRequested = true;
+    acquirePttFloor();
+  });
+  button.addEventListener("keyup", (event) => {
+    if (!["Enter", " "].includes(event.key)) return;
+    event.preventDefault();
+    pttClientState.holdRequested = false;
+    releasePttFloor({ reason: "keyboard_release" });
+  });
+}
+
+async function acquirePttFloor() {
+  if (pttClientState.requestInFlight || pttClientState.leaseId) return;
+  pttClientState.requestInFlight = true;
+  pttClientState.state = "REQUESTING_FLOOR";
+  renderVoiceStatus();
+  const result = await postJson(endpoints.pttAcquire, {
+    operatorId: operatorId(),
+    transportType: "HALOW_IP",
+    requestedLeaseMs: 15_000,
+    idempotencyKey: `ptt-${operatorId()}-${Date.now()}`
+  });
+  pttClientState.requestInFlight = false;
+  if (!result.ok || !result.lease) {
+    pttClientState.state = result.error === "ptt_floor_busy" ? "GRANTED" : "FAILED";
+    if (result.floor) state.ptt = { floor: result.floor };
+    renderVoiceStatus();
+    toast(result.error === "ptt_floor_busy" ? "PTT ocupado por otro operador" : `PTT rechazado: ${result.error ?? "sin ruta IP"}`);
+    return;
+  }
+  pttClientState.state = "GRANTED";
+  pttClientState.leaseId = result.lease.leaseId;
+  pttClientState.leaseToken = result.lease.leaseToken;
+  state.ptt = { floor: result.floor };
+  clearInterval(pttClientState.heartbeat);
+  pttClientState.heartbeat = setInterval(heartbeatPttFloor, PTT_HEARTBEAT_MS);
+  renderVoiceStatus();
+  if (!pttClientState.holdRequested) {
+    await releasePttFloor({ reason: "released_before_grant", silent: true });
+    return;
+  }
+  toast("Turno PTT concedido. Solo señalizacion; use Llamada IP para audio.");
+}
+
+async function heartbeatPttFloor() {
+  if (!pttClientState.leaseId) return;
+  const result = await postJson(endpoints.pttHeartbeat, {
+    operatorId: operatorId(),
+    leaseId: pttClientState.leaseId,
+    leaseToken: pttClientState.leaseToken
+  });
+  if (!result.ok) {
+    clearPttClientState("FAILED");
+    toast("Turno PTT perdido; se cerró en modo seguro.");
+    return;
+  }
+  state.ptt = { floor: result.floor };
+  renderVoiceStatus();
+}
+
+async function releasePttFloor({ reason = "operator_release", silent = false, keepalive = false } = {}) {
+  pttClientState.holdRequested = false;
+  if (pttClientState.state === "RELEASING") return;
+  if (pttClientState.requestInFlight && !pttClientState.leaseId) {
+    pttClientState.state = "IDLE";
+    renderVoiceStatus();
+    return;
+  }
+  if (!pttClientState.leaseId) return;
+  const request = {
+    operatorId: operatorId(),
+    leaseId: pttClientState.leaseId,
+    leaseToken: pttClientState.leaseToken,
+    reason
+  };
+  pttClientState.state = "RELEASING";
+  renderVoiceStatus();
+  const result = await postJson(endpoints.pttRelease, request, { keepalive });
+  clearPttClientState(result.ok ? "IDLE" : "FAILED");
+  if (result.floor) state.ptt = { floor: result.floor };
+  renderVoiceStatus();
+  if (!silent) toast(result.ok ? "Turno PTT liberado" : "No se confirmó la liberación; el lease expirará automáticamente.");
+}
+
+function clearPttClientState(nextState = "IDLE") {
+  clearInterval(pttClientState.heartbeat);
+  pttClientState.heartbeat = null;
+  pttClientState.leaseId = null;
+  pttClientState.leaseToken = null;
+  pttClientState.pointerId = null;
+  pttClientState.requestInFlight = false;
+  pttClientState.holdRequested = false;
+  pttClientState.state = nextState;
+}
+
+async function toggleVoiceNoteRecording() {
+  if (voiceNoteState.state === "RECORDING") return stopVoiceNoteRecording({ send: true, reason: "operator_stop" });
+  if (voiceNoteState.state !== "IDLE" && voiceNoteState.state !== "FAILED") return;
+  await startVoiceNoteRecording();
+}
+
+async function startVoiceNoteRecording() {
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+    voiceNoteState.state = "FAILED";
+    renderVoiceNoteRecorder("Micrófono no disponible: use HTTPS o localhost y un navegador compatible.");
+    return toast("Nota de voz no soportada en este contexto.");
+  }
+  const operationId = ++voiceNoteState.operationId;
+  voiceNoteState.state = "REQUESTING_PERMISSION";
+  renderVoiceNoteRecorder("Solicitando permiso de micrófono...");
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+    if (operationId !== voiceNoteState.operationId) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    const mimeType = preferredVoiceMimeType();
+    const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+    voiceNoteState.stream = stream;
+    voiceNoteState.recorder = recorder;
+    voiceNoteState.mimeType = baseMimeType(recorder.mimeType || mimeType || "audio/webm");
+    voiceNoteState.chunks = [];
+    voiceNoteState.startedAt = Date.now();
+    voiceNoteState.durationMs = 0;
+    voiceNoteState.discard = false;
+    recorder.addEventListener("dataavailable", (event) => {
+      if (event.data?.size) voiceNoteState.chunks.push(event.data);
+    });
+    recorder.addEventListener("stop", () => finalizeVoiceNote(operationId), { once: true });
+    recorder.addEventListener("error", () => failVoiceNote("Error del grabador local."), { once: true });
+    recorder.start(1000);
+    voiceNoteState.state = "RECORDING";
+    voiceNoteState.timer = setInterval(updateVoiceNoteClock, 250);
+    voiceNoteState.autoStop = setTimeout(() => stopVoiceNoteRecording({ send: true, reason: "duration_limit" }), VOICE_NOTE_MAX_DURATION_MS);
+    renderVoiceNoteRecorder("Grabando localmente. Pulse detener para verificar y enviar.");
+  } catch (error) {
+    releaseVoiceNoteResources();
+    voiceNoteState.state = "FAILED";
+    renderVoiceNoteRecorder(error.name === "NotAllowedError" ? "Permiso de micrófono denegado." : `Micrófono no disponible: ${error.message}`);
+    toast(error.name === "NotAllowedError" ? "Permiso de micrófono denegado" : "No se pudo iniciar el micrófono");
+  }
+}
+
+function stopVoiceNoteRecording({ send, reason }) {
+  if (voiceNoteState.state !== "RECORDING" || !voiceNoteState.recorder) return;
+  voiceNoteState.durationMs = Math.min(VOICE_NOTE_MAX_DURATION_MS, Math.max(100, Date.now() - voiceNoteState.startedAt));
+  voiceNoteState.discard = !send;
+  voiceNoteState.state = send ? "PROCESSING" : "DISCARDING";
+  clearVoiceNoteTimers();
+  renderVoiceNoteRecorder(send ? `Finalizando por ${reason}; verificando audio...` : "Descartando nota local...");
+  voiceNoteState.recorder.stop();
+}
+
+function discardVoiceNoteRecording() {
+  if (voiceNoteState.state === "RECORDING") stopVoiceNoteRecording({ send: false, reason: "operator_discard" });
+}
+
+async function finalizeVoiceNote(operationId) {
+  if (operationId !== voiceNoteState.operationId) return releaseVoiceNoteResources();
+  const discard = voiceNoteState.discard;
+  const mimeType = baseMimeType(voiceNoteState.mimeType || "audio/webm");
+  const durationMs = voiceNoteState.durationMs;
+  const chunks = [...voiceNoteState.chunks];
+  releaseVoiceNoteResources();
+  if (discard) {
+    resetVoiceNoteState();
+    renderVoiceNoteRecorder("Nota descartada; no se guardó ni transmitió.");
+    return;
+  }
+  const blob = new Blob(chunks, { type: mimeType });
+  if (!blob.size) return failVoiceNote("La grabación quedó vacía y fue descartada.");
+  const extension = voiceExtension(mimeType);
+  const file = new File([blob], `nota-voz-${new Date().toISOString().replace(/[:.]/g, "-")}.${extension}`, { type: mimeType, lastModified: Date.now() });
+  voiceNoteState.state = "UPLOADING";
+  renderVoiceNoteRecorder("Fragmentando, verificando SHA-256 y guardando en cola IP...");
+  try {
+    await uploadAttachmentFile(file, {
+      caption: `Nota de voz · ${formatDurationMs(durationMs)}`,
+      messageKind: "VOICE_NOTE",
+      durationMs
+    });
+    resetVoiceNoteState();
+    renderVoiceNoteRecorder("Nota verificada y persistida en la cola IP.");
+  } catch (error) {
+    voiceNoteState.state = "FAILED";
+    renderVoiceNoteRecorder(`Nota detenida: ${humanizeAttachmentError(error.message)}`);
+  }
+}
+
+function failVoiceNote(detail) {
+  releaseVoiceNoteResources();
+  voiceNoteState.state = "FAILED";
+  renderVoiceNoteRecorder(detail);
+  toast(detail);
+}
+
+function releaseVoiceNoteResources() {
+  clearVoiceNoteTimers();
+  voiceNoteState.stream?.getTracks().forEach((track) => track.stop());
+  voiceNoteState.stream = null;
+  voiceNoteState.recorder = null;
+  voiceNoteState.chunks = [];
+}
+
+function clearVoiceNoteTimers() {
+  clearInterval(voiceNoteState.timer);
+  clearTimeout(voiceNoteState.autoStop);
+  voiceNoteState.timer = null;
+  voiceNoteState.autoStop = null;
+}
+
+function resetVoiceNoteState() {
+  releaseVoiceNoteResources();
+  voiceNoteState.state = "IDLE";
+  voiceNoteState.startedAt = 0;
+  voiceNoteState.durationMs = 0;
+  voiceNoteState.mimeType = null;
+  voiceNoteState.discard = false;
+}
+
+function updateVoiceNoteClock() {
+  if (voiceNoteState.state !== "RECORDING") return;
+  voiceNoteState.durationMs = Math.min(VOICE_NOTE_MAX_DURATION_MS, Date.now() - voiceNoteState.startedAt);
+  setText("voice-note-time", `${formatDurationMs(voiceNoteState.durationMs)} / 01:00`);
+}
+
+function renderVoiceNoteRecorder(detail = null) {
+  const panel = document.getElementById("voice-note-recorder");
+  const toggle = document.getElementById("voice-note-toggle");
+  const cancel = document.getElementById("voice-note-cancel");
+  if (!panel || !toggle || !cancel) return;
+  panel.classList.toggle("is-recording", voiceNoteState.state === "RECORDING");
+  setText("voice-note-state", voiceNoteState.state === "IDLE" ? "LISTA" : voiceNoteState.state);
+  setText("voice-note-time", `${formatDurationMs(voiceNoteState.durationMs)} / 01:00`);
+  if (detail) setText("voice-note-detail", detail);
+  toggle.textContent = voiceNoteState.state === "RECORDING" ? "Detener y enviar" : "Grabar nota";
+  toggle.disabled = !["IDLE", "FAILED", "RECORDING"].includes(voiceNoteState.state);
+  cancel.disabled = voiceNoteState.state !== "RECORDING";
+}
+
+function preferredVoiceMimeType() {
+  return ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"]
+    .find((type) => MediaRecorder.isTypeSupported?.(type)) ?? "";
+}
+
+function baseMimeType(value) {
+  return String(value ?? "audio/webm").split(";")[0].toLowerCase();
+}
+
+function voiceExtension(mimeType) {
+  return ({ "audio/ogg": "ogg", "audio/mp4": "m4a" })[mimeType] ?? "webm";
+}
+
+function formatDurationMs(value) {
+  const seconds = Math.max(0, Math.ceil(Number(value ?? 0) / 1000));
+  return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function reconcileAudioCalls() {
+  const calls = state.audioCalls?.calls ?? [];
+  if (audioCallState.call) {
+    const updated = calls.find((call) => call.id === audioCallState.call.id);
+    if (updated) audioCallState.call = updated;
+    return;
+  }
+  const candidate = calls.find((call) => !["ENDED", "FAILED"].includes(call.state));
+  if (!candidate) return;
+  audioCallState.call = candidate;
+  audioCallState.detail = candidate.direction === "INCOMING"
+    ? `Llamada entrante de ${candidate.peerId}. Revise identidad antes de atender.`
+    : `Llamando a ${candidate.peerId}; esperando respuesta autenticada.`;
+  startAudioSignalPolling();
+}
+
+async function pollAudioCallDiscovery() {
+  if (!currentSession) return;
+  const payload = await loadJson(endpoints.audioCalls, { silentAuth: true });
+  if (!payload?.ok) return;
+  state.audioCalls = payload;
+  reconcileAudioCalls();
+  renderAudioCallStatus();
+  if (audioCallState.call) await pollAudioSignals();
+}
+
+async function startAudioCall() {
+  if (audioCallState.call && !["ENDED", "FAILED"].includes(audioCallState.call.state)) return toast("Ya existe una llamada en curso.");
+  const targetId = document.getElementById("audio-call-target").value.trim();
+  if (!targetId || targetId === operatorId()) return toast("Indique otro operador autenticado.");
+  if (!supportsAudioCalls()) return toast("WebRTC o micrófono no disponibles en este contexto seguro.");
+  try {
+    await acquireAudioCallMedia();
+    const result = await postJson(endpoints.audioCalls, {
+      targetId,
+      transportType: "HALOW_IP",
+      idempotencyKey: uniqueClientId("call")
+    });
+    if (!result.ok || !result.call) throw new Error(result.error ?? "call_create_failed");
+    audioCallState.call = result.call;
+    await createAudioPeer();
+    const offer = await audioCallState.peer.createOffer();
+    await audioCallState.peer.setLocalDescription(offer);
+    await postAudioSignal("OFFER", audioCallState.peer.localDescription.toJSON());
+    audioCallState.detail = `Llamando a ${targetId} por IP local; esperando aceptación.`;
+    startAudioSignalPolling();
+    renderAudioCallStatus();
+  } catch (error) {
+    cleanupAudioCallMedia({ preserveCall: false });
+    audioCallState.detail = `Llamada detenida: ${error.message}`;
+    renderAudioCallStatus();
+    toast("No se pudo iniciar la llamada IP.");
+  }
+}
+
+async function answerAudioCall() {
+  const call = audioCallState.call;
+  if (!call || call.direction !== "INCOMING" || call.state !== "RINGING") return;
+  if (!supportsAudioCalls()) return toast("WebRTC o micrófono no disponibles en este contexto seguro.");
+  try {
+    await acquireAudioCallMedia();
+    await createAudioPeer();
+    await pollAudioSignals();
+    if (audioCallState.pendingOffer && !audioCallState.peer.remoteDescription) {
+      await audioCallState.peer.setRemoteDescription(audioCallState.pendingOffer);
+      audioCallState.pendingOffer = null;
+      await flushPendingAudioIce();
+    }
+    if (!audioCallState.peer.remoteDescription) throw new Error("offer_not_received");
+    const answer = await audioCallState.peer.createAnswer();
+    await audioCallState.peer.setLocalDescription(answer);
+    await postAudioSignal("ANSWER", audioCallState.peer.localDescription.toJSON());
+    await reportAudioCallState("CONNECTING");
+    audioCallState.detail = `Conectando audio con ${call.peerId}.`;
+    startAudioSignalPolling();
+    renderAudioCallStatus();
+  } catch (error) {
+    await endAudioCall(`answer_failed:${error.message}`, { signal: false, failed: true });
+  }
+}
+
+function supportsAudioCalls() {
+  return window.isSecureContext && typeof RTCPeerConnection !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
+}
+
+async function acquireAudioCallMedia() {
+  if (audioCallState.localStream?.active) return audioCallState.localStream;
+  if (audioCallState.mediaRequestPending) throw new Error("microphone_request_pending");
+  const operationId = ++audioCallState.mediaOperationId;
+  audioCallState.mediaRequestPending = true;
+  audioCallState.detail = "Solicitando permiso de micrófono para audio bidireccional...";
+  renderAudioCallStatus();
+  let timeoutId;
+  const request = navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    video: false
+  }).then((stream) => {
+    if (operationId !== audioCallState.mediaOperationId) {
+      stream.getTracks().forEach((track) => track.stop());
+      throw new Error("microphone_request_cancelled");
+    }
+    return stream;
+  });
+  try {
+    const stream = await Promise.race([
+      request,
+      new Promise((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error("microphone_permission_timeout")), 20_000);
+      })
+    ]);
+    audioCallState.localStream = stream;
+    return stream;
+  } catch (error) {
+    if (operationId === audioCallState.mediaOperationId) audioCallState.mediaOperationId += 1;
+    throw error;
+  } finally {
+    clearTimeout(timeoutId);
+    audioCallState.mediaRequestPending = false;
+    renderAudioCallStatus();
+  }
+}
+
+async function createAudioPeer() {
+  if (audioCallState.peer) return audioCallState.peer;
+  const peer = new RTCPeerConnection({ iceServers: [], iceCandidatePoolSize: 0 });
+  audioCallState.peer = peer;
+  audioCallState.remoteStream = new MediaStream();
+  document.getElementById("audio-call-remote").srcObject = audioCallState.remoteStream;
+  audioCallState.localStream.getAudioTracks().forEach((track) => peer.addTrack(track, audioCallState.localStream));
+  peer.addEventListener("track", (event) => event.streams[0]?.getTracks().forEach((track) => audioCallState.remoteStream.addTrack(track)));
+  peer.addEventListener("icecandidate", (event) => {
+    if (event.candidate) postAudioSignal("ICE", event.candidate.toJSON());
+  });
+  peer.addEventListener("connectionstatechange", handleAudioConnectionState);
+  return peer;
+}
+
+async function handleAudioConnectionState() {
+  const connectionState = audioCallState.peer?.connectionState;
+  if (connectionState === "connected") {
+    audioCallState.reconnectAttempts = 0;
+    clearTimeout(audioCallState.reconnectTimer);
+    await reportAudioCallState("ACTIVE");
+    startAudioStats();
+    audioCallState.detail = `Audio bidireccional activo con ${audioCallState.call?.peerId}.`;
+  } else if (["disconnected", "failed"].includes(connectionState)) {
+    await reportAudioCallState("RECONNECTING", { reason: connectionState });
+    scheduleAudioReconnect();
+    audioCallState.detail = `Enlace ${connectionState}; reconexión controlada en curso.`;
+  } else if (connectionState === "closed") {
+    stopAudioStats();
+  }
+  renderAudioCallStatus();
+}
+
+function scheduleAudioReconnect() {
+  if (!audioCallState.call || audioCallState.reconnectTimer || audioCallState.reconnectAttempts >= 3) {
+    if (audioCallState.reconnectAttempts >= 3) endAudioCall("reconnect_exhausted", { signal: false, failed: true });
+    return;
+  }
+  const delay = 1000 * (2 ** audioCallState.reconnectAttempts++);
+  audioCallState.reconnectTimer = setTimeout(async () => {
+    audioCallState.reconnectTimer = null;
+    if (audioCallState.call?.direction !== "OUTGOING" || !audioCallState.peer) return;
+    try {
+      const offer = await audioCallState.peer.createOffer({ iceRestart: true });
+      await audioCallState.peer.setLocalDescription(offer);
+      await postAudioSignal("RENEGOTIATE", audioCallState.peer.localDescription.toJSON());
+    } catch {
+      scheduleAudioReconnect();
+    }
+  }, delay);
+}
+
+function startAudioSignalPolling() {
+  clearInterval(audioCallState.pollTimer);
+  audioCallState.pollTimer = setInterval(pollAudioSignals, 800);
+  pollAudioSignals();
+}
+
+async function pollAudioSignals() {
+  if (!audioCallState.call) return;
+  const payload = await loadJson(`/v1/audio/calls/${encodeURIComponent(audioCallState.call.id)}/signals?after=${audioCallState.signalCursor}`, { silentAuth: true });
+  if (payload?.error === "call_not_found") {
+    audioCallState.detail = "La señalización se reinició o la sesión dejó de existir; audio cerrado en modo seguro.";
+    cleanupAudioCallMedia({ preserveCall: false });
+    renderAudioCallStatus();
+    return;
+  }
+  if (!payload?.ok) return;
+  for (const signal of payload.signals ?? []) {
+    audioCallState.signalCursor = Math.max(audioCallState.signalCursor, signal.sequence);
+    await handleAudioSignal(signal);
+  }
+}
+
+async function handleAudioSignal(signal) {
+  if (signal.type === "HANGUP") return endAudioCall("peer_hangup", { signal: false });
+  if (!audioCallState.peer && ["OFFER", "RENEGOTIATE"].includes(signal.type)) {
+    audioCallState.pendingOffer = signal.payload;
+    return;
+  }
+  if (signal.type === "ANSWER") {
+    await audioCallState.peer?.setRemoteDescription(signal.payload);
+    await flushPendingAudioIce();
+  } else if (["OFFER", "RENEGOTIATE"].includes(signal.type)) {
+    await audioCallState.peer.setRemoteDescription(signal.payload);
+    await flushPendingAudioIce();
+    if (signal.type === "RENEGOTIATE") {
+      const answer = await audioCallState.peer.createAnswer();
+      await audioCallState.peer.setLocalDescription(answer);
+      await postAudioSignal("ANSWER", audioCallState.peer.localDescription.toJSON());
+    }
+  } else if (signal.type === "ICE") {
+    if (audioCallState.peer?.remoteDescription) await audioCallState.peer.addIceCandidate(signal.payload);
+    else audioCallState.pendingIce.push(signal.payload);
+  }
+}
+
+async function flushPendingAudioIce() {
+  while (audioCallState.pendingIce.length && audioCallState.peer?.remoteDescription) {
+    await audioCallState.peer.addIceCandidate(audioCallState.pendingIce.shift());
+  }
+}
+
+async function postAudioSignal(type, payload) {
+  if (!audioCallState.call) return { ok: false, error: "call_not_found" };
+  return postJson(`/v1/audio/calls/${encodeURIComponent(audioCallState.call.id)}/signals`, {
+    type,
+    payload,
+    clientSignalId: uniqueClientId(`signal-${type.toLowerCase()}`)
+  });
+}
+
+async function reportAudioCallState(callState, { reason = null } = {}) {
+  if (!audioCallState.call) return;
+  const encrypted = callState === "ACTIVE" && await audioEncryptionConnected();
+  const result = await postJson(`/v1/audio/calls/${encodeURIComponent(audioCallState.call.id)}/state`, {
+    state: callState,
+    reason,
+    metrics: audioCallState.metrics,
+    encryptionValidated: encrypted
+  });
+  if (result.call) audioCallState.call = result.call;
+}
+
+async function audioEncryptionConnected() {
+  if (!audioCallState.peer) return false;
+  const stats = await audioCallState.peer.getStats();
+  return [...stats.values()].some((entry) => entry.type === "transport" && entry.dtlsState === "connected");
+}
+
+function startAudioStats() {
+  stopAudioStats();
+  collectAudioStats();
+  audioCallState.statsTimer = setInterval(collectAudioStats, 5000);
+}
+
+function stopAudioStats() {
+  clearInterval(audioCallState.statsTimer);
+  audioCallState.statsTimer = null;
+  audioCallState.lastStats = null;
+}
+
+async function collectAudioStats() {
+  if (!audioCallState.peer) return;
+  const reports = await audioCallState.peer.getStats();
+  let inbound = null;
+  let pair = null;
+  for (const report of reports.values()) {
+    if (report.type === "inbound-rtp" && report.kind === "audio") inbound = report;
+    if (report.type === "candidate-pair" && report.state === "succeeded" && report.nominated) pair = report;
+  }
+  const received = Number(inbound?.packetsReceived ?? 0);
+  const lost = Number(inbound?.packetsLost ?? 0);
+  const total = received + Math.max(0, lost);
+  let bitrateKbps = null;
+  if (inbound && audioCallState.lastStats) {
+    const elapsed = (inbound.timestamp - audioCallState.lastStats.timestamp) / 1000;
+    if (elapsed > 0) bitrateKbps = Math.max(0, ((inbound.bytesReceived - audioCallState.lastStats.bytesReceived) * 8) / elapsed / 1000);
+  }
+  if (inbound) audioCallState.lastStats = { timestamp: inbound.timestamp, bytesReceived: inbound.bytesReceived };
+  audioCallState.metrics = {
+    rttMs: pair?.currentRoundTripTime != null ? pair.currentRoundTripTime * 1000 : null,
+    jitterMs: inbound?.jitter != null ? inbound.jitter * 1000 : null,
+    packetLossPercent: total > 0 ? Math.max(0, lost) * 100 / total : 0,
+    bitrateKbps,
+    audioLevel: inbound?.audioLevel ?? null
+  };
+  await reportAudioCallState("ACTIVE");
+  renderAudioCallStatus();
+}
+
+async function endAudioCall(reason = "operator_hangup", { signal = true, failed = false } = {}) {
+  if (!audioCallState.call) return cleanupAudioCallMedia({ preserveCall: false });
+  if (signal) await postAudioSignal("HANGUP", null);
+  await reportAudioCallState(failed ? "FAILED" : "ENDED", { reason });
+  audioCallState.detail = failed ? `Llamada fallida: ${reason}` : "Llamada finalizada y micrófono liberado.";
+  cleanupAudioCallMedia({ preserveCall: true });
+  renderAudioCallStatus();
+  setTimeout(() => {
+    if (["ENDED", "FAILED"].includes(audioCallState.call?.state)) {
+      audioCallState.call = null;
+      renderAudioCallStatus();
+    }
+  }, 1500);
+}
+
+function cleanupAudioCallMedia({ preserveCall = false } = {}) {
+  audioCallState.mediaOperationId += 1;
+  audioCallState.mediaRequestPending = false;
+  clearInterval(audioCallState.pollTimer);
+  clearTimeout(audioCallState.reconnectTimer);
+  stopAudioStats();
+  audioCallState.pollTimer = null;
+  audioCallState.reconnectTimer = null;
+  audioCallState.peer?.close();
+  audioCallState.localStream?.getTracks().forEach((track) => track.stop());
+  audioCallState.remoteStream?.getTracks().forEach((track) => track.stop());
+  audioCallState.peer = null;
+  audioCallState.localStream = null;
+  audioCallState.remoteStream = null;
+  audioCallState.pendingIce = [];
+  audioCallState.pendingOffer = null;
+  audioCallState.signalCursor = 0;
+  audioCallState.metrics = null;
+  audioCallState.reconnectAttempts = 0;
+  const remote = document.getElementById("audio-call-remote");
+  if (remote) remote.srcObject = null;
+  if (!preserveCall) audioCallState.call = null;
+}
+
+function renderAudioCallStatus() {
+  const call = audioCallState.call;
+  const status = call?.state ?? "SIN LLAMADA";
+  setText("audio-call-state", status);
+  setText("audio-call-peer", call?.peerId ?? "--");
+  setText("audio-call-transport", call ? `${call.transportType} · ${call.direction}` : "RUTA --");
+  setText("audio-call-encryption", call?.encryption?.validated ? "DTLS-SRTP VALIDADO" : "DTLS-SRTP PENDIENTE");
+  setText("audio-call-detail", audioCallState.detail);
+  setText("audio-call-rtt", formatAudioMetric(audioCallState.metrics?.rttMs, "ms"));
+  setText("audio-call-jitter", formatAudioMetric(audioCallState.metrics?.jitterMs, "ms"));
+  setText("audio-call-loss", formatAudioMetric(audioCallState.metrics?.packetLossPercent, "%"));
+  setText("audio-call-bitrate", formatAudioMetric(audioCallState.metrics?.bitrateKbps, "kb/s"));
+  const panel = document.querySelector(".audio-call-panel");
+  panel?.classList.toggle("is-active", status === "ACTIVE");
+  panel?.classList.toggle("is-degraded", ["CONNECTING", "RECONNECTING", "RINGING"].includes(status));
+  panel?.classList.toggle("is-failed", status === "FAILED");
+  const terminal = !call || ["ENDED", "FAILED"].includes(status);
+  document.getElementById("audio-call-start").disabled = !terminal || audioCallState.mediaRequestPending;
+  document.getElementById("audio-call-answer").disabled = !(call?.direction === "INCOMING" && status === "RINGING");
+  document.getElementById("audio-call-end").disabled = terminal;
+}
+
+function formatAudioMetric(value, suffix) {
+  return Number.isFinite(Number(value)) ? `${Number(value).toFixed(value >= 10 ? 0 : 1)} ${suffix}` : "--";
+}
+
+function uniqueClientId(prefix) {
+  return `${prefix}-${crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`}`;
+}
+
 async function createPttSession(event) {
   event?.preventDefault();
   const response = await postJson("/v1/media/sessions", {
@@ -3094,7 +4084,7 @@ async function createAudioSession() {
   await createPttSession();
   await postJson("/v1/chat/messages", {
     sender: operatorId(),
-    text: "Solicitud PTT senalizada por IP",
+    text: "Solicitud PTT señalizada por IP · turno sin transporte de audio",
     channel: "mission",
     kind: "AUDIO_SIGNAL",
     priority: "P2_OPERATIONAL",
@@ -3244,52 +4234,61 @@ async function uploadSecureAttachment(event) {
   const button = form.querySelector("button[type='submit']");
   const file = form.elements.file.files?.[0];
   if (!file) return toast("Seleccione un archivo");
-  if (file.size < 1 || file.size > ATTACHMENT_MAX_BYTES) return toast("El archivo debe medir entre 1 byte y 50 MB");
   button.disabled = true;
   try {
-    setAttachmentProgress(`Calculando SHA-256 de ${file.name}...`, 0);
-    const wholeBuffer = await file.arrayBuffer();
-    const fileSha256 = await sha256Hex(wholeBuffer);
-    const mimeType = inferAttachmentMime(file);
-    const conversationKey = selectedConversationId.replace(/[^a-zA-Z0-9._:@-]/g, "-").slice(0, 24);
-    const init = await postJson(endpoints.chatAttachments, {
-      conversationId: selectedConversationId,
-      fileName: file.name,
-      mimeType,
-      sizeBytes: file.size,
-      sha256: fileSha256,
-      chunkSize: ATTACHMENT_CHUNK_BYTES,
-      caption: new FormData(form).get("caption"),
-      requestedTransport: "AUTO",
-      idempotencyKey: `file-${fileSha256.slice(0, 32)}-${conversationKey}`
-    });
-    if (!init.ok || !init.attachment) throw new Error(init.error ?? "attachment_initialization_failed");
-    const attachment = init.attachment;
-    const received = new Set(attachment.receivedChunks ?? []);
-    for (let index = 0; index < attachment.chunkCount; index += 1) {
-      if (received.has(index)) continue;
-      const start = index * attachment.chunkSize;
-      const chunkBuffer = await file.slice(start, Math.min(start + attachment.chunkSize, file.size)).arrayBuffer();
-      const chunkSha256 = await sha256Hex(chunkBuffer);
-      const uploaded = await postJson(`${endpoints.chatAttachments}/${encodeURIComponent(attachment.id)}/chunks/${index}`, {
-        dataBase64: bytesToBase64(new Uint8Array(chunkBuffer)),
-        sha256: chunkSha256
-      });
-      if (!uploaded.ok) throw new Error(uploaded.error ?? `chunk_${index}_failed`);
-      setAttachmentProgress(`Fragmento ${index + 1}/${attachment.chunkCount} verificado`, (index + 1) / attachment.chunkCount);
-    }
-    const completed = await postJson(`${endpoints.chatAttachments}/${encodeURIComponent(attachment.id)}/complete`, {});
-    if (!completed.ok) throw new Error(completed.error ?? "attachment_completion_failed");
-    setAttachmentProgress(`INTEGRIDAD OK · SHA-256 ${fileSha256.slice(0, 16)}...`, 1);
+    const completed = await uploadAttachmentFile(file, { caption: new FormData(form).get("caption") });
     form.reset();
     toast(completed.duplicate ? "Adjunto ya verificado; duplicado suprimido" : "Adjunto verificado y guardado en cola IP");
-    await refresh();
   } catch (error) {
     setAttachmentProgress(`TRANSFERENCIA DETENIDA · ${humanizeAttachmentError(error.message)}`, null, true);
     toast(`Adjunto no completado: ${humanizeAttachmentError(error.message)}`);
   } finally {
     button.disabled = false;
   }
+}
+
+async function uploadAttachmentFile(file, { caption = "", messageKind = "FILE", durationMs = null } = {}) {
+  if (!file || file.size < 1 || file.size > ATTACHMENT_MAX_BYTES) throw new Error("attachment_size_out_of_range");
+  setAttachmentProgress(`Calculando SHA-256 de ${file.name}...`, 0);
+  const wholeBuffer = await file.arrayBuffer();
+  const fileSha256 = await sha256Hex(wholeBuffer);
+  const mimeType = inferAttachmentMime(file);
+  const conversationKey = selectedConversationId.replace(/[^a-zA-Z0-9._:@-]/g, "-").slice(0, 24);
+  const prefix = messageKind === "VOICE_NOTE" ? "voice" : "file";
+  const init = await postJson(endpoints.chatAttachments, {
+    conversationId: selectedConversationId,
+    fileName: file.name,
+    mimeType,
+    sizeBytes: file.size,
+    sha256: fileSha256,
+    chunkSize: ATTACHMENT_CHUNK_BYTES,
+    caption,
+    messageKind,
+    durationMs,
+    requestedTransport: "AUTO",
+    idempotencyKey: `${prefix}-${fileSha256.slice(0, 32)}-${conversationKey}`
+  });
+  if (!init.ok || !init.attachment) throw new Error(init.error ?? "attachment_initialization_failed");
+  const attachment = init.attachment;
+  const received = new Set(attachment.receivedChunks ?? []);
+  for (let index = 0; index < attachment.chunkCount; index += 1) {
+    if (received.has(index)) continue;
+    const start = index * attachment.chunkSize;
+    const chunkBuffer = await file.slice(start, Math.min(start + attachment.chunkSize, file.size)).arrayBuffer();
+    const chunkSha256 = await sha256Hex(chunkBuffer);
+    const uploaded = await postJson(`${endpoints.chatAttachments}/${encodeURIComponent(attachment.id)}/chunks/${index}`, {
+      dataBase64: bytesToBase64(new Uint8Array(chunkBuffer)),
+      sha256: chunkSha256
+    });
+    if (!uploaded.ok) throw new Error(uploaded.error ?? `chunk_${index}_failed`);
+    setAttachmentProgress(`${messageKind === "VOICE_NOTE" ? "Audio" : "Fragmento"} ${index + 1}/${attachment.chunkCount} verificado`, (index + 1) / attachment.chunkCount);
+  }
+  const completed = await postJson(`${endpoints.chatAttachments}/${encodeURIComponent(attachment.id)}/complete`, {});
+  if (!completed.ok) throw new Error(completed.error ?? "attachment_completion_failed");
+  setAttachmentProgress(`INTEGRIDAD OK · SHA-256 ${fileSha256.slice(0, 16)}...`, 1);
+  toast(messageKind === "VOICE_NOTE" ? "Nota de voz verificada y guardada en cola IP" : "Adjunto verificado y guardado en cola IP");
+  await refresh();
+  return completed;
 }
 
 async function handleAttachmentAction(event) {
@@ -3322,9 +4321,9 @@ function bytesToBase64(bytes) {
 }
 
 function inferAttachmentMime(file) {
-  if (file.type) return file.type.toLowerCase();
+  if (file.type) return baseMimeType(file.type);
   const extension = file.name.split(".").pop()?.toLowerCase();
-  return ({ csv: "text/plain", log: "text/plain", txt: "text/plain", geojson: "application/geo+json", json: "application/geo+json", gpx: "application/gpx+xml", zip: "application/zip" })[extension] ?? "application/octet-stream";
+  return ({ csv: "text/plain", log: "text/plain", txt: "text/plain", geojson: "application/geo+json", json: "application/geo+json", gpx: "application/gpx+xml", zip: "application/zip", webm: "audio/webm", ogg: "audio/ogg", m4a: "audio/mp4", mp4: "audio/mp4" })[extension] ?? "application/octet-stream";
 }
 
 function humanizeAttachmentError(error) {
@@ -3874,7 +4873,7 @@ async function setSimulatedAirLink(connected) {
   });
 }
 
-async function postJson(url, body, { method = "POST" } = {}) {
+async function postJson(url, body, { method = "POST", keepalive = false } = {}) {
   try {
     const response = await fetch(url, {
       method,
@@ -3882,7 +4881,8 @@ async function postJson(url, body, { method = "POST" } = {}) {
         "content-type": "application/json",
         ...(csrfToken ? { "x-csrf-token": csrfToken } : {})
       },
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
+      keepalive
     });
     if (response.status === 401) {
       handleSessionExpired(false);
@@ -4074,6 +5074,11 @@ function setSession(session) {
 }
 
 function clearSession() {
+  clearPttClientState("IDLE");
+  cleanupAudioCallMedia();
+  releaseVoiceNoteResources();
+  voiceNoteState.operationId += 1;
+  voiceNoteState.state = "IDLE";
   currentSession = null;
   csrfToken = "";
   state = {};
@@ -4377,6 +5382,8 @@ async function applyOperationRetention() {
 }
 
 function showView(name) {
+  if (contextActionPanelOpen) closeContextActionPanel();
+  if (pwaStatusPanelOpen) closePwaStatusPanel();
   currentView = name;
   responsiveShell.setActiveView(name);
   const titles = {
@@ -4405,6 +5412,8 @@ function showView(name) {
   document.getElementById("view-subtitle").textContent = title[1];
   if (name !== "operations") {
     saveCurrentMessageDraft();
+    releasePttFloor({ reason: "view_changed", silent: true });
+    if (voiceNoteState.state === "RECORDING") stopVoiceNoteRecording({ send: true, reason: "view_changed" });
     document.querySelectorAll(".touch-keyboard[open]").forEach((keyboard) => {
       keyboard.removeAttribute("open");
     });
@@ -4430,11 +5439,114 @@ function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function registerServiceWorker() {
-  if (!("serviceWorker" in navigator) || !window.isSecureContext) return;
-  navigator.serviceWorker.register("/command/service-worker.js", { scope: "/command/" }).catch((error) => {
-    console.warn("TRILYNK PWA service worker no disponible", error);
+function capturePwaRuntimeSnapshot() {
+  return {
+    view: currentView,
+    conversationId: selectedConversationId,
+    mapPackageId: sessionStorage.getItem("trilynk.map.package") ?? "",
+    planDraftDirty
+  };
+}
+
+function restorePwaRuntimeSnapshot(snapshot) {
+  selectedConversationId = snapshot.conversationId || "mission";
+  if (snapshot.mapPackageId) sessionStorage.setItem("trilynk.map.package", snapshot.mapPackageId);
+  if (snapshot.planDraftDirty) {
+    pwaRuntimeState.recoveryWarning = "El proceso anterior tenia un plan sin guardar. Verifique el backend antes de continuar.";
+  }
+}
+
+function renderPwaRuntimeState(runtime = {}) {
+  pwaRuntimeState = { ...pwaRuntimeState, ...runtime };
+  setText("pwa-lifecycle-state", pwaRuntimeState.lifecycle ?? "INICIANDO");
+  setText("pwa-network-state", pwaRuntimeState.online === false ? "OFFLINE" : "LOCAL / ONLINE");
+  setText("pwa-secure-state", pwaRuntimeState.secureContext ? "SEGURO" : "NO SEGURO");
+  setText("pwa-display-state", pwaRuntimeState.standalone ? "STANDALONE" : "NAVEGADOR");
+  setText("pwa-worker-state", pwaRuntimeState.serviceWorker ?? (pwaRuntimeState.controlled ? "CONTROLADO" : "PENDIENTE"));
+  setText("pwa-build-state", CLIENT_BUILD);
+  const install = document.getElementById("pwa-install");
+  const update = document.getElementById("pwa-apply-update");
+  if (install) install.disabled = !pwaRuntimeState.installAvailable;
+  if (update) update.disabled = !pwaRuntimeState.updateAvailable;
+  const readiness = evaluateUpdateReadiness({
+    planDraftDirty,
+    voiceRecording: voiceNoteState.state === "RECORDING",
+    pttHeld: !["IDLE", "RELEASED", "EXPIRED"].includes(pttClientState.state),
+    callActive: Boolean(audioCallState.call && !["ENDED", "FAILED"].includes(audioCallState.call.state))
   });
+  const notes = [
+    pwaRuntimeState.recoveryWarning,
+    pwaRuntimeState.updateAvailable ? "Actualizacion descargada y en espera de confirmacion." : null,
+    readiness.ready ? null : `Actualizacion bloqueada: ${readiness.blockers.join(", ")}.`,
+    !pwaRuntimeState.secureContext ? "Instalacion y sensores requieren HTTPS con certificado confiable o localhost." : null
+  ].filter(Boolean);
+  setText("pwa-runtime-note", notes.join(" ") || "Core/Edge conserva datos persistentes; la PWA guarda solo contexto visual no secreto.");
+  document.getElementById("pwa-status-toggle")?.classList.toggle("has-update", Boolean(pwaRuntimeState.updateAvailable));
+}
+
+function togglePwaStatusPanel(event) {
+  if (pwaStatusPanelOpen) return closePwaStatusPanel({ restoreFocus: true });
+  pwaStatusReturnFocus = event?.currentTarget instanceof HTMLElement ? event.currentTarget : document.activeElement;
+  pwaStatusPanelOpen = true;
+  const panel = document.getElementById("pwa-status-panel");
+  panel.hidden = false;
+  document.getElementById("pwa-status-toggle")?.setAttribute("aria-expanded", "true");
+  renderPwaRuntimeState(pwaRuntimeState);
+  requestAnimationFrame(() => panel.querySelector("button:not(:disabled)")?.focus({ preventScroll: true }));
+}
+
+function closePwaStatusPanel({ restoreFocus = false } = {}) {
+  pwaStatusPanelOpen = false;
+  document.getElementById("pwa-status-panel").hidden = true;
+  document.getElementById("pwa-status-toggle")?.setAttribute("aria-expanded", "false");
+  if (restoreFocus && pwaStatusReturnFocus?.isConnected) pwaStatusReturnFocus.focus({ preventScroll: true });
+}
+
+async function installPrivatePwa() {
+  const result = await pwaLifecycle.requestInstall();
+  toast(result.accepted ? "Instalacion privada aceptada" : `Instalacion no iniciada: ${result.reason}`);
+}
+
+function applyPwaUpdate() {
+  const result = pwaLifecycle.activateUpdate();
+  if (!result.accepted) {
+    toast(result.reason === "OPERATION_BUSY"
+      ? `Actualizacion bloqueada: ${(result.blockers ?? []).join(", ")}`
+      : "No hay una actualizacion lista para aplicar");
+    renderPwaRuntimeState(pwaRuntimeState);
+    return;
+  }
+  toast("Actualizacion verificada en activacion. La consola se recargara una sola vez.");
+}
+
+function persistCriticalStateForLifecycle(reason) {
+  saveCurrentMessageDraft();
+  pwaLifecycle.persist(reason);
+  if (planDraftDirty && currentSession) void persistPlanDraftForLifecycle();
+}
+
+async function persistPlanDraftForLifecycle() {
+  const plan = activePlan();
+  const metrics = calculatePlanMetrics(plan.waypoints ?? [], plan.metrics ?? {});
+  try {
+    const response = await fetch(endpoints.missionPlan, {
+      method: "PATCH",
+      headers: {
+        "content-type": "application/json",
+        ...(csrfToken ? { "x-csrf-token": csrfToken } : {})
+      },
+      body: JSON.stringify({
+        description: plan.description ?? "Ruta local de campo con cobertura tactica.",
+        waypoints: plan.waypoints ?? [],
+        coverageZones: plan.coverageZones ?? [],
+        metrics
+      }),
+      keepalive: true
+    });
+    if (response.ok) planDraftDirty = false;
+  } catch {
+    pwaRuntimeState.recoveryWarning = "Plan pendiente: Core/Edge no confirmo la persistencia al suspender.";
+  }
 }
 
 function setText(id, text) {

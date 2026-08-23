@@ -1,13 +1,19 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { sanitizePhysicalEvidence, validatePhysicalEvidence } from "./physical-evidence.js";
 
 export const DRILL_STEPS = Object.freeze([
   { id: "core-baseline", label: "Baseline Core, PMTiles, auditoria y cola", kind: "AUTOMATED" },
   { id: "tablet-gps", label: "GPS real en tablet", kind: "PHYSICAL" },
   { id: "tablet-compass", label: "Brujula real en tablet", kind: "PHYSICAL" },
   { id: "tablet-layout", label: "Layout operativo en tablet", kind: "PHYSICAL" },
+  { id: "tablet-rotation", label: "Rotacion vertical/horizontal en tablet", kind: "PHYSICAL" },
   { id: "phone-gps", label: "GPS real en celular", kind: "PHYSICAL" },
   { id: "phone-layout", label: "Layout operativo en celular", kind: "PHYSICAL" },
+  { id: "phone-rotation", label: "Rotacion vertical/horizontal en celular", kind: "PHYSICAL" },
+  { id: "android-suspend-resume", label: "Suspension y reanudacion Android", kind: "PHYSICAL" },
+  { id: "audio-bidirectional", label: "Audio bidireccional real", kind: "PHYSICAL" },
+  { id: "multi-device-lan", label: "Operacion notebook/tablet/celular en LAN", kind: "PHYSICAL" },
   { id: "network-cut", label: "Corte WAN conservando LAN local", kind: "PHYSICAL" },
   { id: "offline-operations", label: "Operaciones en cola durante corte", kind: "PHYSICAL" },
   { id: "queue-recovery", label: "Recuperacion sin perdida ni duplicados", kind: "AUTOMATED" },
@@ -54,7 +60,7 @@ export class DeploymentDrillStore {
     const status = String(input.status ?? "").toUpperCase();
     if (!STATUSES.has(status)) return { ok: false, error: "invalid_drill_status" };
     const source = String(input.source ?? "MANUAL").toUpperCase();
-    const evidence = sanitizeEvidence(input.evidence);
+    const evidence = step.kind === "AUTOMATED" ? sanitizeEvidence(input.evidence) : sanitizePhysicalEvidence(input.evidence);
     if (status === "PASS") {
       const validation = validateEvidence(step, source, evidence, input.note);
       if (!validation.ok) return validation;
@@ -90,15 +96,8 @@ export class DeploymentDrillStore {
 }
 
 function validateEvidence(step, source, evidence, note) {
-  if (step.kind !== "AUTOMATED" && source === "AUTOMATED") return { ok: false, error: "real_evidence_required" };
-  if (clean(note, 700).length < 6) return { ok: false, error: "drill_evidence_note_required" };
-  if (["tablet-gps", "phone-gps"].includes(step.id)) {
-    const accuracy = Number(evidence?.accuracy);
-    if (evidence?.gpsMode !== "GPS_REAL" || !Number.isFinite(accuracy) || accuracy <= 0 || accuracy > 200) return { ok: false, error: "real_gps_evidence_required" };
-  }
-  if (step.id === "tablet-compass" && (evidence?.compassMode !== "SENSOR_REAL" || !Number.isFinite(Number(evidence?.heading)))) return { ok: false, error: "real_compass_evidence_required" };
-  if (step.id === "tak-receipt" && (!evidence?.receiptId || !evidence?.idempotencyKey || evidence?.centralMode !== "CENTRAL_READY")) return { ok: false, error: "authorized_tak_receipt_required" };
-  return { ok: true };
+  if (step.kind === "AUTOMATED") return { ok: true };
+  return validatePhysicalEvidence(step.id, source, evidence, note);
 }
 
 function initialState() { return { id: null, status: "NOT_STARTED", label: "", startedAt: null, completedAt: null, updatedAt: null, updatedBy: null, baseline: null, steps: DRILL_STEPS.map(stepState) }; }

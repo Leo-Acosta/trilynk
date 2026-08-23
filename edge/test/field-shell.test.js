@@ -166,8 +166,18 @@ test("PWA manifest is standalone and service worker bypasses PMTiles range reque
   const fieldCss = await fs.readFile(new URL("../public/command/field-shell.css", import.meta.url), "utf8");
   assert.equal(manifest.display, "standalone");
   assert.equal(manifest.orientation, "any");
+  assert.deepEqual(manifest.display_override, ["standalone", "fullscreen", "minimal-ui"]);
   assert.match(worker, /request\.headers\.has\("range"\)/);
   assert.match(worker, /\.pmtiles/);
+  assert.match(worker, /TRILYNK_ACTIVATE_UPDATE/);
+  assert.match(worker, /url\.origin !== self\.location\.origin/);
+  assert.match(worker, /caches\.match\(url\.pathname\)/);
+  assert.match(worker, /Promise\.allSettled\(OPTIONAL_SHELL/);
+  const installHandler = worker.slice(
+    worker.indexOf('addEventListener("install"'),
+    worker.indexOf('addEventListener("activate"'),
+  );
+  assert.doesNotMatch(installHandler, /skipWaiting\(\)/);
   assert.doesNotMatch(css, /transform:\s*scale\(/);
   assert.doesNotMatch(fieldCss, /transform:\s*scale\(/);
   assert.match(fieldCss, /min-height:\s*44px/);
@@ -185,7 +195,22 @@ test("HTML, client build and service-worker cache advance together", async () =>
   const worker = await fs.readFile(new URL("../public/command/service-worker.js", import.meta.url), "utf8");
   assert.match(html, new RegExp(`app\\.js\\?v=${build.build}`));
   assert.match(app, new RegExp(`CLIENT_BUILD = "${build.build}"`));
-  assert.match(worker, /gate-09-4-stability-checkpoint-v1/);
+  assert.match(worker, new RegExp(build.build));
+  assert.match(html, /id="pwa-status-panel"/);
+  assert.match(app, /createPwaLifecycleController/);
+  assert.match(worker, /pwa-lifecycle\.js/);
+});
+
+test("GATE 13.1 keeps Android rotation unlocked and restores only safe shell context", async () => {
+  const manifest = await fs.readFile(new URL("../../android/app/src/main/AndroidManifest.xml", import.meta.url), "utf8");
+  const activity = await fs.readFile(new URL("../../android/app/src/main/java/com/trilynk/mobile/MainActivity.kt", import.meta.url), "utf8");
+  const properties = await fs.readFile(new URL("../../android/gradle.properties", import.meta.url), "utf8");
+  assert.match(manifest, /android:screenOrientation="unspecified"/);
+  assert.doesNotMatch(manifest, /android:screenOrientation="(?:portrait|landscape|locked|nosensor)"/);
+  assert.match(activity, /BoxWithConstraints/);
+  assert.match(activity, /maxWidth < 700\.dp/);
+  assert.match(activity, /rememberSaveable\(stateSaver = AppStateSaver\)/);
+  assert.doesNotMatch(properties, /android\.defaults\.buildfeatures\.buildconfig/);
 });
 
 test("messaging shell exposes direct, group and room workflows with delivery state", async () => {
@@ -212,6 +237,33 @@ test("messaging shell exposes direct, group and room workflows with delivery sta
   assert.match(app, /CONFIRMADO EXTERNO/);
   assert.match(html, /ENTIDADES OPERATIVAS/);
   assert.doesNotMatch(html, /EQUIPO ALFA · PLAN/);
+});
+
+test("GATE 10 exposes honest voice notes and a lease-based signaling-only PTT floor", async () => {
+  const html = await fs.readFile(new URL("../public/command/index.html", import.meta.url), "utf8");
+  const app = await fs.readFile(new URL("../public/command/app.js", import.meta.url), "utf8");
+  assert.match(html, /id="voice-note-recorder"/);
+  assert.match(html, /id="voice-note-toggle"/);
+  assert.match(html, /data-chat-kind="VOICE_NOTE"/);
+  assert.match(html, /Solo señalizacion: PTT no transporta audio/i);
+  assert.match(app, /navigator\.mediaDevices\.getUserMedia/);
+  assert.match(app, /MediaRecorder/);
+  assert.match(app, /released_before_grant/);
+  assert.match(app, /VOICE_NOTE/);
+  assert.match(app, /signaling-only/i);
+  assert.match(app, /microphone_permission_timeout/);
+});
+
+test("GATE 11 exposes real WebRTC audio separately from signaling-only PTT", async () => {
+  const html = await fs.readFile(new URL("../public/command/index.html", import.meta.url), "utf8");
+  const app = await fs.readFile(new URL("../public/command/app.js", import.meta.url), "utf8");
+  assert.match(html, /id="audio-call-start"/);
+  assert.match(html, /id="audio-call-answer"/);
+  assert.match(html, /id="audio-call-remote"/);
+  assert.match(html, /Audio WebRTC real\. Señalización PTT separada/);
+  assert.match(app, /new RTCPeerConnection\(\{ iceServers: \[\]/);
+  assert.match(app, /DTLS-SRTP VALIDADO/);
+  assert.match(app, /reconnectAttempts >= 3/);
 });
 
 test("communications console renders capability routes and PNT constraints without invented metrics", async () => {

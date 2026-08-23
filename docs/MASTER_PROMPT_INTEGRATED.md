@@ -38,12 +38,12 @@ alternativa conservadora y reversible; no se elige silenciosamente.
 | 7 | Arquitectura de comunicaciones | APROBADO SOFTWARE; enlaces fisicos en GATE 15 |
 | 8 | Mensajes directos, grupos y salas | APROBADO SOFTWARE; multidispositivo en GATE 15 |
 | 9 | Transferencia segura de archivos | APROBADO SOFTWARE; multidispositivo en GATE 15 |
-| 10 | Nota de voz y PTT | SENALIZACION/DEMO, sin medios reales |
-| 11 | Llamadas bidireccionales | NO INICIADO |
-| 12 | Acceso rapido contextual | NO INICIADO |
-| 13 | PWA privada y Android lifecycle | PARCIAL |
-| 14 | Seguridad, privacidad y observabilidad | PARCIAL AVANZADO |
-| 15 | Pruebas fisicas y resiliencia | BLOQUEADO por ensayo humano/hardware |
+| 10 | Nota de voz y PTT | APROBADO SOFTWARE; voz local real y PTT solo senalizacion; validacion fisica en GATE 15 |
+| 11 | Llamadas bidireccionales | APROBADO SOFTWARE; WebRTC LAN real sin TURN externo; validacion fisica en GATE 15 |
+| 12 | Acceso rapido contextual | APROBADO SOFTWARE; touch y lector de pantalla fisicos pendientes |
+| 13 | PWA privada y Android lifecycle | APROBADO SOFTWARE + revision 13.1; instalacion, Doze y CA interna en GATE 15 |
+| 14 | Seguridad, privacidad y observabilidad | APROBADO SOFTWARE; transporte y reposo pendientes |
+| 15 | Pruebas fisicas y resiliencia | READY_FOR_FIELD_EXECUTION; cierre pendiente de ensayo humano/hardware |
 | 16 | Estabilizacion y release privado | PARCIAL |
 | 17 | TRILYNK CONTINUUM 17.0-17.13 | NO-GO hasta cerrar prerequisitos |
 
@@ -59,6 +59,6 @@ equivale a validacion fisica.
 
 ## Proxima prioridad
 
-1. Completar GATE 10, nota de voz y PTT, sobre conversaciones y router aprobados.
-2. Ejecutar en GATE 15 la matriz fisica pendiente de GATE 2, GATE 4, GATE 5 y GATE 6.
+1. Ejecutar desde CAMPO/ENSAYO la matriz GATE 15 preparada para GATE 2, GATE 4, GATE 5, GATE 6, GATE 10, GATE 11, GATE 12 y GATE 13.
+2. Validar certificados de campo, rotacion de credenciales, privacidad y observabilidad sobre dispositivos autorizados.
 3. Mantener GATE 17 en NO-GO hasta cerrar los prerequisitos fisicos.

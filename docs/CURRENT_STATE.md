@@ -1,6 +1,6 @@
 # TRILYNK - Estado de continuidad
 
-Actualizado: 2026-08-20
+Actualizado: 2026-08-22
 
 ## Direccion integrada vigente
 
@@ -17,10 +17,38 @@ analizado por lint y ensamblado con toolchain portable.
 
 Prioridad de continuidad:
 
-1. Completar GATE 9.2, cartografia informativa en espanol y clasificacion explicita de POI.
-2. Ejecutar en GATE 15 la matriz fisica pendiente de GATE 2, GATE 4, GATE 5 y GATE 6 aprobados por software.
-3. Validar GPS, rumbo, tiempo, calibracion e interferencia en tablet/celular fisico.
-4. Mantener GATE 17 CONTINUUM en NO-GO hasta completar esos prerequisitos.
+1. Ejecutar GATE 15, pruebas fisicas y resiliencia, sobre el baseline protegido de GATE 14.
+2. Validar GATE 10, GATE 11 y GATE 12 entre dos dispositivos fisicos en la misma LAN.
+3. Completar la matriz fisica pendiente de GPS, rumbo, tiempo, lifecycle y audio.
+4. Incorporar TURN propio autorizado solo si una operacion exige atravesar NAT.
+5. Mantener GATE 17 CONTINUUM en NO-GO hasta completar esos prerequisitos.
+
+## GATE 11 integrado - llamadas y audio bidireccional
+
+- Rama: `codex/gate-10-voice-ptt`.
+- Build: `gate-11-audio-calls-2`.
+- WebRTC real LAN/offline-first con señalizacion local autenticada y CSRF.
+- DTLS-SRTP se muestra validado solo con negociacion completa y evidencia del navegador.
+- Metricas reales de RTT, jitter, perdida y bitrate; sin valores inventados.
+- Reconexion ICE limitada a tres intentos y cierre seguro de microfono.
+- PTT permanece `SIGNALING_ONLY`; LoRa permanece bloqueado para audio.
+- Validacion fisica entre dos dispositivos continua pendiente.
+
+## GATE 12 integrado - acceso rapido contextual
+
+- Rama: `codex/gate-10-voice-ptt` (cambios locales posteriores).
+- Build: `gate-12-context-actions-1`.
+- Estado: APROBADO SOFTWARE / touch, lector de pantalla y multidispositivo pendientes de GATE 15.
+- Panel contextual para entidades seleccionadas con evidencia de estado, fuente,
+  PNT y transporte.
+- Capacidades derivadas de entidad, identidad, rol y enlace; una marca PLAN o
+  SIMULATION nunca se convierte en interlocutor vivo.
+- En modo solo LoRa se bloquean llamada y archivo; quedan texto breve y acceso
+  al flujo SOS protegido con explicacion visible.
+- Ninguna accion critica se ejecuta en el primer toque.
+- La asignacion de tareas permanece bloqueada hasta implementar su dominio
+  persistente y auditable.
+- Proxima capacidad: GATE 13, PWA privada y lifecycle Android.
 
 ## GATE 4 integrado - ubicacion real en tiempo real
 
@@ -290,3 +318,83 @@ Antes de continuar desde una sesion nueva, comprobar este archivo, `git status`,
   entidades operativas.
 - Validacion: 208/208 pruebas aprobadas y security scan aprobado.
 - Pendiente: validacion con camara y adaptador Air fisicos autorizados.
+
+## GATE 10 integrado - Nota de voz y PTT
+
+- Rama: codex/gate-10-voice-ptt.
+- Build: gate-10-voice-ptt-1.
+- Nota de voz local capturada con permiso explicito, limite de 60 segundos,
+  fragmentacion, SHA-256, persistencia y cola durable IP.
+- Reproductor compacto en el timeline y descarga del original verificado.
+- Floor PTT half-duplex con propietario, lease, token, heartbeat, expiracion e
+  idempotencia.
+- Carreras tactiles cubiertas: doble liberacion y soltado anterior a la
+  concesion.
+- LoRa bloquea toda nota de voz y conserva solamente texto breve, posicion y
+  SOS.
+- PTT permanece rotulado SIGNALING_ONLY; el audio extremo a extremo no se
+  declara validado.
+- Pendiente fisico: microfono, parlante, reanudacion de carga y audio PTT entre
+  dos dispositivos reales.
+- Siguiente: GATE 11, llamadas bidireccionales y plano de media autenticado.
+
+## GATE 13 integrado - PWA privada y Android lifecycle
+
+- Rama: `codex/gate-10-voice-ptt` (cambios locales posteriores).
+- Build: `gate-13-1-lifecycle-hardening-1`.
+- Manifest standalone, orientacion libre e instalacion privada iniciada por el
+  operador.
+- Service worker atomico: un build nuevo espera confirmacion y no mezcla assets
+  con el shell activo.
+- Actualizacion bloqueada con plan sin persistir, PTT concedido, nota de voz en
+  grabacion o llamada activa.
+- Snapshot local acotado y sin secretos para recuperar vista, conversacion,
+  mapa y borrador despues de suspension o reinicio.
+- Lifecycle web libera sensores, microfono y sesiones efimeras al ocultarse.
+- Politica Android para ACTIVE, BACKGROUND, DOZE y PROCESS_RESTART; seguimiento
+  continuo futuro exige foreground service y notificacion visibles.
+- Revision GATE 13.1: cache coherente con URLs versionadas, recursos opcionales
+  tolerantes, snapshots con esquema e inicializacion idempotente.
+- Android mantiene rotacion libre, conserva solo contexto visual seguro y usa
+  navegacion compacta en celular vertical sin sacrificar el rail de tablet.
+- Se retiro una propiedad Gradle obsoleta para facilitar actualizaciones
+  controladas del toolchain sin interrumpir continuidad.
+- Pendiente fisico: instalacion HTTPS con CA interna, rotacion, Doze, cierre
+  forzado, recuperacion y consumo en tablet/celular.
+- Siguiente: GATE 14, seguridad, privacidad y observabilidad.
+
+## GATE 14 integrado - seguridad, privacidad y observabilidad
+
+- Rama: `codex/gate-10-voice-ptt` (cambios locales posteriores).
+- Build: `gate-14-security-observability-1`.
+- Estado: APROBADO SOFTWARE / hardening de transporte y reposo pendiente.
+- Sanitizacion central de auditoria antes de persistir y encadenar: secretos,
+  credenciales, cookies, tokens y material de claves quedan redactados.
+- Coordenadas de auditoria reducidas y textos acotados; la observabilidad no
+  almacena cuerpos, query strings, IPs ni nombres de operador.
+- Correlacion local por `x-request-id`, metricas agregadas de solicitudes,
+  latencia, estados y rutas normalizadas.
+- Errores internos sin trazas ni mensajes sensibles en la respuesta.
+- Panel protegido en EVENTOS con postura de privacidad, integridad de auditoria,
+  controles activos y riesgos conocidos.
+- Limites declarados: HTTP local sin TLS propio, datos sin cifrado en reposo y
+  credenciales predeterminadas pendientes de rotacion para despliegue.
+- Validacion: 235/235 pruebas aprobadas y security scan aprobado.
+- Siguiente: GATE 15, pruebas fisicas y resiliencia.
+
+## GATE 15 preparado - pruebas fisicas y resiliencia
+
+- Rama: `codex/gate-10-voice-ptt` (cambios locales posteriores).
+- Build: `gate-15-physical-resilience-1`.
+- Estado: `READY_FOR_FIELD_EXECUTION`; no validado fisicamente.
+- Matriz CAMPO ampliada a 15 controles y ENSAYO a 16 puertas para GPS,
+  brujula, rotacion, suspension/reanudacion Android, audio bidireccional,
+  multidispositivo, corte WAN, cola durable y recibo TAK opcional.
+- Un `PASS` fisico exige evidencia estructurada, reciente, en contexto seguro
+  y compatible con la capacidad probada; DEMO y automatizacion se rechazan.
+- La evidencia persistida redacta latitud y longitud exactas.
+- Android `core-model:testDebugUnitTest` y `app:compileDebugKotlin` aprobados
+  con el toolchain portable; orientacion libre preservada.
+- Pendiente: ejecutar la matriz en notebook, tablet y celular reales.
+- Siguiente: cerrar evidencias fisicas y luego GATE 16, estabilizacion y release
+  privado.

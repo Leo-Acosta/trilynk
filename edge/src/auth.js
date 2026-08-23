@@ -147,6 +147,18 @@ export class LocalAuthService {
     }));
   }
 
+  securityPosture() {
+    return {
+      sessionTtlMs: this.sessionTtlMs,
+      lockoutMs: this.lockoutMs,
+      maxFailedAttempts: this.maxFailedAttempts,
+      activeSessions: this.sessions.size,
+      configuredUsers: this.users.length,
+      defaultCredentialUsers: this.users.filter((user) => user.source === "default-local").length,
+      persistentUserStore: Boolean(this.usersFile)
+    };
+  }
+
   async changePassphrase({ username, passphrase }) {
     const user = this.users.find((candidate) => candidate.username === username);
     if (!user) return { ok: false, error: "operator_not_found" };

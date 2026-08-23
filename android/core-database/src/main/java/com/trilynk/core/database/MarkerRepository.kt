@@ -33,7 +33,8 @@ class FileMarkerRepository(context: Context) : MarkerRepository {
     }
 
     private fun writeAtomically(content: String) {
-        val tempFile = file.parentFile.resolve("${file.name}.tmp")
+        val parent = checkNotNull(file.parentFile) { "Marker storage requires a parent directory" }
+        val tempFile = parent.resolve("${file.name}.tmp")
         tempFile.writeText(content)
         if (file.exists()) file.delete()
         tempFile.renameTo(file)

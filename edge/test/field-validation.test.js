@@ -21,20 +21,20 @@ test("field campaign persists evidence and rejects fake physical automation", as
     source: "AUTOMATED",
     note: "browser value"
   }, "supervisor");
-  assert.equal(rejected.error, "physical_evidence_required");
+  assert.equal(rejected.error, "real_evidence_required");
 
   const accepted = await store.recordCheck("gps-physical", {
     status: "PASS",
     source: "PHYSICAL",
     note: "Lectura comprobada al aire libre",
-    evidence: { accuracy: "7m", device: "tablet-01" }
+    evidence: physicalEvidence("gps-physical", { accuracy: 7, device: "tablet-01" })
   }, "supervisor");
   assert.equal(accepted.ok, true);
 
   const restored = new FieldValidationStore({ filePath });
   await restored.init();
   assert.equal(restored.get().deviceLabel, "Tablet Alfa");
-  assert.equal(restored.get().checks.find((entry) => entry.id === "gps-physical").evidence.accuracy, "7m");
+  assert.equal(restored.get().checks.find((entry) => entry.id === "gps-physical").evidence.accuracy, 7);
 });
 
 test("campaign cannot close until every required check passes", async () => {
@@ -45,9 +45,9 @@ test("campaign cannot close until every required check passes", async () => {
   for (const check of store.get().checks) {
     const result = await store.recordCheck(check.id, {
       status: "PASS",
-      source: check.kind === "AUTOMATED" ? "AUTOMATED" : "PHYSICAL",
+      source: check.kind === "AUTOMATED" ? "AUTOMATED" : check.kind === "EXTERNAL" ? "EXTERNAL" : "PHYSICAL",
       note: "Evidencia verificada",
-      evidence: { reference: check.id }
+      evidence: check.kind === "AUTOMATED" ? { reference: check.id } : physicalEvidence(check.id)
     }, "admin");
     assert.equal(result.ok, true);
   }
@@ -81,7 +81,7 @@ test("field HTTP automatic gate validates local services but leaves physical che
 
   assert.equal(response.status, 200);
   assert.equal(body.campaign.summary.pass, 4);
-  assert.equal(body.campaign.summary.pending, 6);
+  assert.equal(body.campaign.summary.pending, 11);
   assert.equal(body.campaign.checks.find((entry) => entry.id === "offline-map").status, "PASS");
   assert.equal(body.campaign.checks.find((entry) => entry.id === "authorized-central").status, "PENDING");
 });
@@ -153,4 +153,16 @@ async function login(baseUrl, username, passphrase) {
 
 function authHeaders(session) {
   return { "content-type": "application/json", cookie: session.cookie, "x-csrf-token": session.csrfToken };
+}
+
+function physicalEvidence(id, overrides = {}) {
+  const evidence = {
+    capturedAt: new Date().toISOString(), secureContext: true, deviceClass: id.startsWith("phone") ? "PHONE" : "TABLET",
+    viewport: "1280x800", orientation: "landscape-primary", observedOrientations: "portrait-primary,landscape-primary",
+    gpsMode: "GPS_REAL", accuracy: 8, compassMode: "SENSOR_REAL", heading: 90,
+    suspendObserved: true, resumeObserved: true, durableStateRestored: true,
+    audioMode: "REAL", bidirectional: true, peerCount: 2, deviceCount: 3, localCoreReachable: true,
+    recovered: true, duplicates: 0, lost: 0, receiptId: "receipt-01", idempotencyKey: "event-01", centralMode: "CENTRAL_READY"
+  };
+  return { ...evidence, ...overrides };
 }

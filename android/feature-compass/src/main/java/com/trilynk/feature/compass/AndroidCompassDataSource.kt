@@ -6,6 +6,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Build
 import android.view.Surface
 import android.view.WindowManager
 import com.trilynk.core.model.GeoPoint
@@ -52,6 +53,7 @@ class AndroidCompassSensorDataSource(
     private val declinationProvider: DeclinationProvider = AndroidDeclinationProvider(),
     private val locationProvider: () -> GeoPoint? = { null },
 ) : CompassSensorDataSource, SensorEventListener {
+    private val appContext = context.applicationContext
     private val sensorManager = context.getSystemService(SensorManager::class.java)
     private val windowManager = context.getSystemService(WindowManager::class.java)
     private val rotationVectorSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
@@ -147,7 +149,7 @@ class AndroidCompassSensorDataSource(
     }
 
     private fun remapForDisplayRotation() {
-        val rotation = windowManager.defaultDisplay.rotation
+        val rotation = currentDisplayRotation()
         val axes = when (rotation) {
             Surface.ROTATION_90 -> SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
             Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Y
@@ -155,6 +157,13 @@ class AndroidCompassSensorDataSource(
             else -> SensorManager.AXIS_X to SensorManager.AXIS_Y
         }
         SensorManager.remapCoordinateSystem(rotationMatrix, axes.first, axes.second, remappedMatrix)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun currentDisplayRotation(): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        appContext.display?.rotation ?: Surface.ROTATION_0
+    } else {
+        windowManager.defaultDisplay.rotation
     }
 
     private fun noSensorReading(): CompassReading = CompassReading(

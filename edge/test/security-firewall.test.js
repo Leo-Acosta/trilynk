@@ -15,6 +15,7 @@ test("adds security headers to json responses", async (t) => {
   assert.equal(response.headers.get("x-frame-options"), "DENY");
   assert.match(response.headers.get("content-security-policy"), /default-src 'self'/);
   assert.match(response.headers.get("permissions-policy"), /geolocation=\(self\)/);
+  assert.match(response.headers.get("permissions-policy"), /microphone=\(self\)/);
   await close();
 });
 

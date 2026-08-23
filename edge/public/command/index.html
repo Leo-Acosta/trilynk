@@ -8,7 +8,7 @@
     <link rel="manifest" href="/command/manifest.webmanifest">
     <title>TRILYNK Command</title>
     <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
-    <link rel="stylesheet" href="/command/styles.css?v=gate-09-4-stability-checkpoint-1">
+    <link rel="stylesheet" href="/command/styles.css?v=gate-15-physical-resilience-1">
     <link rel="stylesheet" href="/command/field-shell.css?v=gate-06-pnt-confidence-1">
   </head>
   <body>
@@ -72,6 +72,8 @@
             <span class="status-pill">BATT --</span>
             <span class="status-pill" id="clock-chip">--:--</span>
             <span class="operator-chip" id="operator-chip">Sin sesion</span>
+            <button class="icon-button" id="pwa-status-toggle" type="button" title="Estado de instalacion y lifecycle" aria-label="Abrir estado PWA" aria-expanded="false" aria-controls="pwa-status-panel">PWA</button>
+            <button class="icon-button" id="context-action-toggle" type="button" title="Abrir acciones de la entidad seleccionada" aria-label="Abrir acciones contextuales" aria-expanded="false" aria-controls="context-action-panel">ACC</button>
             <button class="icon-button" id="toggle-auto" type="button" title="Actualizacion automatica">AUTO</button>
             <button class="icon-button" id="refresh" type="button" title="Actualizar">REF</button>
             <button class="icon-button" id="logout" type="button" title="Salir">OFF</button>
@@ -688,7 +690,8 @@
                 <div class="filter-row voice-filter">
                   <button class="filter is-active" type="button" data-chat-kind="">Todos</button>
                   <button class="filter" type="button" data-chat-kind="TEXT">Texto</button>
-                  <button class="filter" type="button" data-chat-kind="AUDIO_SIGNAL">Audio</button>
+                  <button class="filter" type="button" data-chat-kind="VOICE_NOTE">Notas de voz</button>
+                  <button class="filter" type="button" data-chat-kind="AUDIO_SIGNAL">PTT</button>
                   <button class="filter" type="button" data-chat-kind="VIDEO_SIGNAL">Video</button>
                   <button class="filter" type="button" data-chat-kind="FILE">Archivos</button>
                 </div>
@@ -715,6 +718,7 @@
                 </form>
                 <div class="composer-tools" aria-label="Herramientas de mensaje">
                   <button type="button" data-composer-toggle="attachment-transfer">ARCHIVO</button>
+                  <button type="button" data-composer-toggle="voice-note-recorder">VOZ</button>
                   <button type="button" data-composer-toggle="touch-keyboard">TECLADO</button>
                   <span>El envio externo requiere confirmacion verificable.</span>
                 </div>
@@ -728,6 +732,18 @@
                 <div class="attachment-progress" id="attachment-progress" aria-live="polite">Sin transferencia activa.</div>
                 <div class="attachment-list" id="attachment-list"></div>
                 <p class="attachment-policy">Maximo 50 MB. Los fragmentos y el archivo completo se verifican con SHA-256. LoRa queda bloqueado automaticamente.</p>
+              </details>
+              <details class="voice-note-recorder" id="voice-note-recorder">
+                <summary><strong>NOTA DE VOZ</strong><span>MICROFONO LOCAL · SHA-256 · SIN LoRa</span></summary>
+                <div class="voice-note-control-row">
+                  <button class="button primary" id="voice-note-toggle" type="button">Grabar nota</button>
+                  <button class="button danger" id="voice-note-cancel" type="button" disabled>Descartar</button>
+                  <div class="voice-note-state" aria-live="polite">
+                    <strong id="voice-note-state">LISTA</strong>
+                    <span id="voice-note-time">00:00 / 01:00</span>
+                  </div>
+                </div>
+                <p id="voice-note-detail">La grabacion queda local, se fragmenta y verifica antes de entrar en la cola IP.</p>
               </details>
               <details class="touch-keyboard" id="touch-keyboard" aria-label="Teclado tactil">
                 <summary class="keyboard-status">
@@ -758,14 +774,43 @@
               <section class="panel ptt-panel">
                 <h3>PTT</h3>
                 <button class="ptt-button" id="quick-audio" type="button">
-                  <span>MIC</span>
-                  <strong>PTT</strong>
+                  <span id="ptt-floor-label">TURNO LIBRE</span>
+                  <strong id="ptt-floor-state">PTT</strong>
                 </button>
-                <p>Mantener para hablar - senalizacion local.</p>
+                <p id="ptt-floor-detail">Mantener para solicitar turno. Solo señalizacion: PTT no transporta audio.</p>
                 <div class="quick-voice-actions">
                   <button class="button secondary" id="quick-text" type="button">Texto rapido</button>
                   <button class="button secondary" id="quick-video" type="button">Video</button>
                 </div>
+              </section>
+
+              <section class="panel compact-panel audio-call-panel" aria-labelledby="audio-call-title">
+                <div class="audio-call-head">
+                  <h3 id="audio-call-title">LLAMADA IP</h3>
+                  <span class="badge warn" id="audio-call-state">SIN LLAMADA</span>
+                </div>
+                <p class="audio-call-contract">Audio WebRTC real. Señalización PTT separada. Sin tránsito por LoRa.</p>
+                <label class="audio-call-target">DESTINO
+                  <input id="audio-call-target" maxlength="96" value="operator" autocomplete="off" spellcheck="false">
+                </label>
+                <div class="audio-call-actions">
+                  <button class="button primary" id="audio-call-start" type="button">Llamar</button>
+                  <button class="button green" id="audio-call-answer" type="button" disabled>Atender</button>
+                  <button class="button danger" id="audio-call-end" type="button" disabled>Cortar</button>
+                </div>
+                <audio id="audio-call-remote" autoplay></audio>
+                <div class="audio-call-peer"><span>PAR</span><strong id="audio-call-peer">--</strong></div>
+                <div class="audio-call-quality" aria-label="Calidad de llamada">
+                  <span><small>RTT</small><strong id="audio-call-rtt">--</strong></span>
+                  <span><small>JITTER</small><strong id="audio-call-jitter">--</strong></span>
+                  <span><small>PÉRDIDA</small><strong id="audio-call-loss">--</strong></span>
+                  <span><small>BITRATE</small><strong id="audio-call-bitrate">--</strong></span>
+                </div>
+                <div class="audio-call-security">
+                  <span id="audio-call-transport">RUTA --</span>
+                  <strong id="audio-call-encryption">DTLS-SRTP PENDIENTE</strong>
+                </div>
+                <p id="audio-call-detail">Disponible entre operadores autenticados en la red IP local.</p>
               </section>
 
               <section class="panel compact-panel voice-links">
@@ -1372,7 +1417,7 @@
                 <h3>READINESS</h3>
                 <div class="field-summary-grid">
                   <span><small>Aprobados</small><strong id="field-pass">0</strong></span>
-                  <span><small>Pendientes</small><strong id="field-pending">10</strong></span>
+                  <span><small>Pendientes</small><strong id="field-pending">15</strong></span>
                   <span><small>Fallidos</small><strong id="field-fail">0</strong></span>
                   <span><small>Bloqueados</small><strong id="field-blocked">0</strong></span>
                 </div>
@@ -1384,7 +1429,7 @@
               </section>
               <section class="panel compact-panel warning-panel">
                 <h3>LIMITES HONESTOS</h3>
-                <p>GPS, brujula, tablet, celular, corte de red y central TAK requieren prueba fisica o externa. La consola conserva responsable, fecha, nota y evidencia.</p>
+                <p>GPS, brujula, rotacion, suspension Android, audio, operacion multidispositivo, corte de red y central TAK requieren prueba fisica o externa. Las coordenadas exactas no se guardan en esta evidencia.</p>
               </section>
             </aside>
           </div>
@@ -1465,7 +1510,7 @@
                 <h3>PROGRESO REAL</h3>
                 <div class="field-summary-grid">
                   <span><small>Aprobados</small><strong id="drill-pass">0</strong></span>
-                  <span><small>Pendientes</small><strong id="drill-pending">11</strong></span>
+                  <span><small>Pendientes</small><strong id="drill-pending">16</strong></span>
                   <span><small>Fallidos</small><strong id="drill-fail">0</strong></span>
                   <span><small>Bloqueados</small><strong id="drill-blocked">0</strong></span>
                 </div>
@@ -1589,6 +1634,32 @@
                 <button class="button primary" id="export-report" type="button">Exportar JSON</button>
               </div>
               <pre class="report-preview" id="report-preview">Sin reporte exportado</pre>
+          </div>
+            <div class="panel privacy-observability-panel">
+              <div class="section-head">
+                <div>
+                  <h3>Seguridad, privacidad y observabilidad</h3>
+                  <p>Metricas locales agregadas. No captura cuerpos, consultas, coordenadas precisas ni credenciales.</p>
+                </div>
+                <span class="badge warn" id="privacy-operational-state">--</span>
+              </div>
+              <div class="observability-grid">
+                <span><small>Solicitudes</small><strong id="obs-request-count">--</strong></span>
+                <span><small>Latencia media</small><strong id="obs-average-latency">--</strong></span>
+                <span><small>Errores 5xx</small><strong id="obs-server-errors">--</strong></span>
+                <span><small>En vuelo</small><strong id="obs-inflight">--</strong></span>
+                <span><small>Auditoria</small><strong id="obs-audit-state">--</strong></span>
+              </div>
+              <div class="privacy-columns">
+                <section>
+                  <h4>Controles activos</h4>
+                  <div class="health-check-list" id="privacy-control-list"></div>
+                </section>
+                <section>
+                  <h4>Limites conocidos</h4>
+                  <div class="health-alert-list" id="privacy-risk-list"></div>
+                </section>
+              </div>
             </div>
             <div class="panel audit-console-panel">
               <div class="section-head">
@@ -1635,6 +1706,45 @@
         <section class="toast" id="toast" aria-live="polite"></section>
       </main>
     </div>
+    <section class="context-action-panel" id="context-action-panel" role="dialog" aria-modal="false" aria-labelledby="context-action-title" hidden>
+      <header class="context-action-head">
+        <div>
+          <span class="context-action-kicker">ACCESO CONTEXTUAL</span>
+          <h2 id="context-action-title">SIN ENTIDAD SELECCIONADA</h2>
+          <p id="context-action-subtitle">Seleccione un operador o activo verificable en el mapa.</p>
+        </div>
+        <button class="icon-button" id="context-action-close" type="button" aria-label="Cerrar acciones contextuales" title="Cerrar">X</button>
+      </header>
+      <div class="context-action-evidence" id="context-action-evidence" aria-live="polite">
+        <span>ESTADO <strong>UNAVAILABLE</strong></span>
+        <span>RUTA <strong>OFFLINE</strong></span>
+      </div>
+      <div class="context-action-list" id="context-action-list" role="group" aria-label="Acciones disponibles"></div>
+      <p class="context-action-safety">Las acciones abren un flujo verificable. Ninguna llamada, transferencia, tarea o alerta se ejecuta con este primer toque.</p>
+    </section>
+    <section class="pwa-status-panel" id="pwa-status-panel" role="dialog" aria-modal="false" aria-labelledby="pwa-status-title" hidden>
+      <header>
+        <div>
+          <span class="context-action-kicker">RUNTIME PRIVADO</span>
+          <h2 id="pwa-status-title">PWA Y LIFECYCLE</h2>
+          <p>Instalacion local, continuidad offline y actualizacion controlada.</p>
+        </div>
+        <button class="icon-button" id="pwa-status-close" type="button" aria-label="Cerrar estado PWA" title="Cerrar">X</button>
+      </header>
+      <div class="pwa-runtime-grid" aria-live="polite">
+        <span><small>LIFECYCLE</small><strong id="pwa-lifecycle-state">INICIANDO</strong></span>
+        <span><small>RED</small><strong id="pwa-network-state">--</strong></span>
+        <span><small>CONTEXTO</small><strong id="pwa-secure-state">--</strong></span>
+        <span><small>MODO</small><strong id="pwa-display-state">NAVEGADOR</strong></span>
+        <span><small>SERVICE WORKER</small><strong id="pwa-worker-state">VERIFICANDO</strong></span>
+        <span><small>BUILD</small><strong id="pwa-build-state">gate-14</strong></span>
+      </div>
+      <p class="pwa-runtime-note" id="pwa-runtime-note">Los datos operativos persistentes permanecen en Core/Edge; la PWA conserva solo contexto visual no secreto.</p>
+      <div class="pwa-runtime-actions">
+        <button class="button" id="pwa-install" type="button" disabled>Instalar PWA</button>
+        <button class="button primary" id="pwa-apply-update" type="button" disabled>Aplicar actualizacion</button>
+      </div>
+    </section>
     <button class="field-sos" id="field-sos" type="button" aria-label="Abrir gestion SOS; no envia una alerta" title="Abrir gestion SOS; requiere confirmacion">SOS</button>
     <div class="shell-backdrop" id="shell-backdrop" aria-hidden="true"></div>
 
@@ -1659,6 +1769,6 @@
       </form>
     </section>
 
-    <script src="/command/app.js?v=gate-09-4-stability-checkpoint-1" type="module"></script>
+    <script src="/command/app.js?v=gate-15-physical-resilience-1" type="module"></script>
   </body>
 </html>
