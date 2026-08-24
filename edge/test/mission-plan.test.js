@@ -6,26 +6,33 @@ import test from "node:test";
 import { LocalAuthService } from "../src/auth.js";
 import { createApp } from "../src/http.js";
 import { MissionConfigStore } from "../src/mission-config-store.js";
-import { MissionPlanStore, planToCot, routeDistanceKm, validatePlan } from "../src/mission-plan-store.js";
+import {
+  isLegacyDemoPlan,
+  migrateLegacyDemoPlan,
+  MissionPlanStore,
+  planToCot,
+  routeDistanceKm,
+  validatePlan
+} from "../src/mission-plan-store.js";
 import { SecurityAuditLog } from "../src/security-audit.js";
 import { SecurityControlState } from "../src/security-control.js";
 import { JsonlStore } from "../src/store.js";
 
 test("plan domain creates valid CoT route event", () => {
-  const result = planToCot(new MissionPlanStore().get(), {
+  const result = planToCot(validMissionPlan(), {
     missionCode: "CONDOR-01",
     actor: "supervisor",
     time: "2026-08-12T15:00:00.000Z"
   });
 
   assert.equal(result.ok, true);
-  assert.match(result.uid, /^trilynk-plan-condor-01-route-north-/);
+  assert.match(result.uid, /^trilynk-plan-condor-01-route-test-/);
   assert.match(result.cot, /<event\b/);
   assert.match(result.cot, /<__route/);
 });
 
 test("plan validation requires unique waypoint ids and explicit route boundaries", () => {
-  const plan = new MissionPlanStore().get();
+  const plan = validMissionPlan();
   const duplicate = structuredClone(plan);
   duplicate.waypoints[1].id = duplicate.waypoints[0].id;
   const withoutEnd = structuredClone(plan);
@@ -55,7 +62,7 @@ test("mission plan persists validates and publishes CoT", async (t) => {
   const updated = await fetch(`${baseUrl}/v1/mission/plan`, {
     method: "PATCH",
     headers: jsonHeaders(supervisor),
-    body: JSON.stringify({ name: "RUTA SUR", metrics: { distanceKm: 5.1 } })
+    body: JSON.stringify({ ...validMissionPlan(), name: "RUTA SUR", metrics: { distanceKm: 5.1 } })
   });
   const validated = await fetch(`${baseUrl}/v1/mission/plan/validate`, {
     method: "POST",
@@ -123,9 +130,98 @@ test("mission report includes mission plan", async (t) => {
   const body = await response.json();
 
   assert.equal(response.status, 200);
-  assert.equal(body.missionPlan.name, "RUTA NORTE");
+  assert.equal(body.missionPlan.name, "SIN PLAN");
   await close();
 });
+
+test("new installations start without inherited demo nodes or coverage", () => {
+  const plan = new MissionPlanStore().get();
+
+  assert.equal(plan.name, "SIN PLAN");
+  assert.deepEqual(plan.waypoints, []);
+  assert.deepEqual(plan.coverageZones, []);
+  assert.equal(plan.metrics.distanceKm, 0);
+  assert.equal(plan.metrics.estimatedMinutes, null);
+  assert.equal(plan.validation.ok, false);
+  assert.ok(plan.validation.errors.includes("invalid_waypoints"));
+});
+
+test("GATE 15.2 migrates only the exact legacy demo fixture", () => {
+  const legacy = legacyDemoPlan();
+  assert.equal(isLegacyDemoPlan(legacy), true);
+  const migrated = migrateLegacyDemoPlan(legacy);
+  assert.equal(migrated.name, "SIN PLAN");
+  assert.deepEqual(migrated.waypoints, []);
+  assert.deepEqual(migrated.coverageZones, []);
+  assert.match(migrated.updatedBy, /gate-15\.2/);
+
+  const operatorPlan = { ...legacy, updatedBy: "admin", name: "RUTA OPERATIVA" };
+  assert.equal(isLegacyDemoPlan(operatorPlan), false);
+  assert.equal(migrateLegacyDemoPlan(operatorPlan), operatorPlan);
+});
+
+test("persisted legacy demo is removed once and remains empty after restart", async (t) => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "trilynk-plan-migration-"));
+  const filePath = path.join(dataDir, "mission", "plan.json");
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  await fs.writeFile(filePath, JSON.stringify(legacyDemoPlan()));
+  t.after(() => fs.rm(dataDir, { recursive: true, force: true }));
+
+  const migrated = new MissionPlanStore({ filePath });
+  await migrated.init();
+  const restored = new MissionPlanStore({ filePath });
+  await restored.init();
+
+  assert.deepEqual(migrated.get().waypoints, []);
+  assert.deepEqual(restored.get().waypoints, []);
+  assert.equal(restored.get().updatedBy, "system:gate-15.2-legacy-demo-removed");
+});
+
+function validMissionPlan() {
+  return {
+    version: 2,
+    revision: 1,
+    id: "route-test",
+    status: "DRAFT",
+    name: "RUTA DE PRUEBA",
+    description: "Ruta explicita de prueba",
+    metrics: { distanceKm: 1.11, estimatedMinutes: 17, elevationGainM: 0, elevationSource: "NOT_AVAILABLE", risk: "BAJO" },
+    waypoints: [
+      { id: "test-start", label: "Inicio", lat: -34.6037, lon: -58.3816, role: "START" },
+      { id: "test-end", label: "Final", lat: -34.6137, lon: -58.3816, role: "END" }
+    ],
+    coverageZones: [],
+    updatedAt: "2026-08-12T15:00:00.000Z",
+    updatedBy: "test"
+  };
+}
+
+function legacyDemoPlan() {
+  return {
+    version: 1,
+    revision: 1,
+    id: "route-north",
+    status: "DRAFT",
+    name: "RUTA NORTE",
+    description: "Ruta local de campo con punto de reunion y cobertura LoRa/IP.",
+    metrics: { distanceKm: 8.6, estimatedMinutes: 130, elevationGainM: 420, risk: "MEDIO" },
+    waypoints: [
+      { id: "wp-1", label: "Inicio ruta norte", lat: -34.6037, lon: -58.3816, role: "START" },
+      { id: "wp-2", label: "Mirador alto", lat: -34.5968, lon: -58.3925, role: "CHECKPOINT" },
+      { id: "wp-3", label: "Ingreso quebrada", lat: -34.5908, lon: -58.3831, role: "RISK" },
+      { id: "wp-4", label: "Extraccion", lat: -34.6099, lon: -58.3742, role: "END" }
+    ],
+    coverageZones: [{
+      id: "coverage-north",
+      label: "ZONA DE COBERTURA",
+      center: { lat: -34.5985, lon: -58.382 },
+      radiusKm: 1.2,
+      transport: "HALOW_IP"
+    }],
+    updatedAt: "2026-08-13T19:10:29.426Z",
+    updatedBy: "system"
+  };
+}
 
 async function startPlanServer(t) {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "trilynk-mission-plan-"));

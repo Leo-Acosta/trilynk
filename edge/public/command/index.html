@@ -8,8 +8,8 @@
     <link rel="manifest" href="/command/manifest.webmanifest">
     <title>TRILYNK Command</title>
     <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
-    <link rel="stylesheet" href="/command/styles.css?v=gate-15-1-mobile-convergence-4">
-    <link rel="stylesheet" href="/command/field-shell.css?v=gate-15-1-mobile-convergence-4">
+    <link rel="stylesheet" href="/command/styles.css?v=gate-15-2-integrity-1">
+    <link rel="stylesheet" href="/command/field-shell.css?v=gate-15-2-integrity-1">
   </head>
   <body>
     <div class="shell">
@@ -588,7 +588,7 @@
 
             <aside class="plan-side" id="field-context-plan" aria-label="Informacion contextual del plan">
               <section class="panel compact-panel">
-                <h3 id="plan-name">PLAN: RUTA NORTE</h3>
+                <h3 id="plan-name">PLAN: SIN PLAN</h3>
                 <div class="metric-row"><span>DISTANCIA</span><strong id="plan-distance">0 km</strong></div>
                 <div class="metric-row"><span>TIEMPO</span><strong id="plan-time">SIN RUTA</strong></div>
                 <div class="metric-row"><span>PUNTOS</span><strong id="plan-record-count">0</strong></div>
@@ -612,8 +612,7 @@
                   <label><input type="checkbox" id="plan-layer-route" checked> Ruta <strong>LOCAL</strong></label>
                   <label><input type="checkbox" id="plan-layer-points" checked> Puntos <strong id="plan-points-layer-state">--</strong></label>
                   <label><input type="checkbox" id="plan-layer-coverage" checked> Cobertura <strong id="plan-coverage-layer-state">--</strong></label>
-                  <span><i class="legend-dot gps"></i>Usuarios <strong id="plan-users-state">--</strong></span>
-                  <span><i class="legend-dot air"></i>Relays <strong id="plan-relay-state">--</strong></span>
+                  <span><i class="legend-dot gps"></i>Operadores autorizados <strong id="plan-users-state">--</strong></span>
                 </div>
               </section>
 
@@ -623,7 +622,7 @@
                 <div class="validation-row" id="plan-route-validation-row"><span>Ruta minima</span><strong id="plan-route-validation">--</strong></div>
                 <div class="validation-row" id="plan-roles-validation-row"><span>Inicio / final</span><strong id="plan-roles-validation">--</strong></div>
                 <div class="validation-row" id="plan-coverage-validation-row"><span>Cobertura</span><strong id="plan-coverage-validation">--</strong></div>
-                <div class="validation-row ok"><span>Relays verificados</span><strong id="plan-link-state">--</strong></div>
+                <div class="validation-row"><span>Enlace disponible</span><strong id="plan-link-state">--</strong></div>
                 <div class="validation-row" id="plan-draft-validation-row"><span>Persistencia</span><strong id="plan-draft-validation">--</strong></div>
                 <div class="validation-row warn"><span>Publicacion CoT</span><strong id="plan-cot-validation">NO ENVIADA</strong></div>
                 <div class="validation-row" id="plan-offline-validation-row"><span>Mapa offline</span><strong id="plan-offline-validation">VERIFICANDO</strong></div>
@@ -1771,6 +1770,6 @@
       </form>
     </section>
 
-    <script src="/command/app.js?v=gate-15-1-mobile-convergence-4" type="module"></script>
+    <script src="/command/app.js?v=gate-15-2-integrity-1" type="module"></script>
   </body>
 </html>

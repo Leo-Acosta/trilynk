@@ -7,14 +7,17 @@ const STATUS = ["DRAFT", "VALIDATED", "PUBLISHED"];
 export class MissionPlanStore {
   constructor({ filePath = null, initialPlan = null } = {}) {
     this.filePath = filePath;
-    this.plan = normalizePlan(initialPlan ?? defaultMissionPlan());
+    this.plan = normalizePlan(migrateLegacyDemoPlan(initialPlan ?? defaultMissionPlan()));
   }
 
   async init() {
     if (!this.filePath) return;
     await fs.mkdir(path.dirname(this.filePath), { recursive: true });
     try {
-      this.plan = normalizePlan(JSON.parse(await fs.readFile(this.filePath, "utf8")));
+      const stored = JSON.parse(await fs.readFile(this.filePath, "utf8"));
+      const migrated = migrateLegacyDemoPlan(stored);
+      this.plan = normalizePlan(migrated);
+      if (migrated !== stored) await this.save();
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
       await this.save();
@@ -75,34 +78,21 @@ export class MissionPlanStore {
 
 export function defaultMissionPlan() {
   return {
-    version: 1,
+    version: 2,
     revision: 1,
-    id: "route-north",
+    id: "unconfigured-plan",
     status: "DRAFT",
-    name: "RUTA NORTE",
-    description: "Ruta local de campo con punto de reunion y cobertura LoRa/IP.",
+    name: "SIN PLAN",
+    description: "",
     metrics: {
-      distanceKm: 8.6,
-      estimatedMinutes: 130,
-      elevationGainM: 420,
+      distanceKm: 0,
+      estimatedMinutes: null,
+      elevationGainM: 0,
       elevationSource: "NOT_AVAILABLE",
-      risk: "MEDIO"
+      risk: "NO_EVALUADO"
     },
-    waypoints: [
-      { id: "wp-1", label: "Inicio ruta norte", lat: -34.6037, lon: -58.3816, role: "START" },
-      { id: "wp-2", label: "Mirador alto", lat: -34.5968, lon: -58.3925, role: "CHECKPOINT" },
-      { id: "wp-3", label: "Ingreso quebrada", lat: -34.5908, lon: -58.3831, role: "RISK" },
-      { id: "wp-4", label: "Extraccion", lat: -34.6099, lon: -58.3742, role: "END" }
-    ],
-    coverageZones: [
-      {
-        id: "coverage-north",
-        label: "ZONA DE COBERTURA",
-        center: { lat: -34.5985, lon: -58.382 },
-        radiusKm: 1.2,
-        transport: "HALOW_IP"
-      }
-    ],
+    waypoints: [],
+    coverageZones: [],
     validation: { ok: false, checks: {}, warnings: ["plan_not_validated"], errors: [] },
     lastCotUid: null,
     updatedAt: nowIso(),
@@ -110,6 +100,39 @@ export function defaultMissionPlan() {
     publishedAt: null,
     publishedBy: null
   };
+}
+
+const LEGACY_DEMO_WAYPOINTS = Object.freeze([
+  ["wp-1", "Inicio ruta norte", -34.6037, -58.3816, "START"],
+  ["wp-2", "Mirador alto", -34.5968, -58.3925, "CHECKPOINT"],
+  ["wp-3", "Ingreso quebrada", -34.5908, -58.3831, "RISK"],
+  ["wp-4", "Extraccion", -34.6099, -58.3742, "END"]
+]);
+
+export function migrateLegacyDemoPlan(input) {
+  if (!isLegacyDemoPlan(input)) return input;
+  return {
+    ...defaultMissionPlan(),
+    revision: Math.max(1, Number.parseInt(input.revision ?? 1, 10) || 1),
+    updatedAt: nowIso(),
+    updatedBy: "system:gate-15.2-legacy-demo-removed"
+  };
+}
+
+export function isLegacyDemoPlan(input) {
+  const points = Array.isArray(input?.waypoints) ? input.waypoints : [];
+  const zones = Array.isArray(input?.coverageZones) ? input.coverageZones : [];
+  if (input?.id !== "route-north" || input?.name !== "RUTA NORTE" || input?.updatedBy !== "system") return false;
+  if (points.length !== LEGACY_DEMO_WAYPOINTS.length) return false;
+  if (zones.length !== 1 || zones[0]?.id !== "coverage-north") return false;
+  return points.every((point, index) => {
+    const [id, label, lat, lon, role] = LEGACY_DEMO_WAYPOINTS[index];
+    return point?.id === id
+      && point?.label === label
+      && Number(point?.lat) === lat
+      && Number(point?.lon) === lon
+      && point?.role === role;
+  });
 }
 
 export function validatePlan(plan) {
@@ -161,7 +184,7 @@ function normalizePlan(input) {
   merged.description = String(merged.description ?? "").slice(0, 240);
   merged.metrics = {
     distanceKm: numberOr(base.metrics.distanceKm, merged.metrics?.distanceKm),
-    estimatedMinutes: Math.max(1, Number.parseInt(merged.metrics?.estimatedMinutes ?? base.metrics.estimatedMinutes, 10)),
+    estimatedMinutes: positiveIntegerOrNull(merged.metrics?.estimatedMinutes),
     elevationGainM: Math.max(0, Number.parseInt(merged.metrics?.elevationGainM ?? base.metrics.elevationGainM, 10)),
     elevationSource: String(merged.metrics?.elevationSource ?? base.metrics.elevationSource).slice(0, 24),
     risk: String(merged.metrics?.risk ?? base.metrics.risk).slice(0, 24)
@@ -170,7 +193,7 @@ function normalizePlan(input) {
   merged.coverageZones = Array.isArray(merged.coverageZones) ? merged.coverageZones.map(normalizeCoverage).slice(0, 16) : base.coverageZones;
   const routeDistance = routeDistanceKm(merged.waypoints);
   merged.metrics.distanceKm = routeDistance;
-  merged.metrics.estimatedMinutes = Math.max(1, Math.round((routeDistance / 4) * 60));
+  merged.metrics.estimatedMinutes = routeDistance > 0 ? Math.max(1, Math.round((routeDistance / 4) * 60)) : null;
   merged.validation = validatePlan(merged);
   return merged;
 }
@@ -239,6 +262,12 @@ function validLon(value) {
 function numberOr(fallback, value) {
   const number = Number(value);
   return Number.isFinite(number) ? number : fallback;
+}
+
+function positiveIntegerOrNull(value) {
+  if (value == null || value === "") return null;
+  const number = Number.parseInt(value, 10);
+  return Number.isFinite(number) && number > 0 ? number : null;
 }
 
 function round(value) {

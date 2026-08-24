@@ -207,7 +207,22 @@ test("mobile shell exposes prioritized navigation and plan has no inherited fake
   assert.match(html, /id="mobile-more"/);
   assert.doesNotMatch(html, /Marcador DEMO/);
   assert.doesNotMatch(html, /Mirador alto/);
+  assert.doesNotMatch(html, /PLAN: RUTA NORTE/);
+  assert.doesNotMatch(html, /Relays verificados/);
   assert.match(app, /Sin puntos persistidos/);
+});
+
+test("GATE 15.2 keeps static DOM identities unique and removes legacy route defaults", async () => {
+  const html = await fs.readFile(new URL("../public/command/index.html", import.meta.url), "utf8");
+  const store = await fs.readFile(new URL("../src/mission-plan-store.js", import.meta.url), "utf8");
+  const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]);
+  const duplicates = ids.filter((id, index) => ids.indexOf(id) !== index);
+
+  assert.deepEqual([...new Set(duplicates)], []);
+  assert.match(html, /PLAN: SIN PLAN/);
+  assert.match(store, /waypoints:\s*\[\]/);
+  assert.match(store, /coverageZones:\s*\[\]/);
+  assert.match(store, /isLegacyDemoPlan/);
 });
 
 test("field shell never lays out inactive views beside the selected mobile workspace", async () => {

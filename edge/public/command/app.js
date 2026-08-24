@@ -46,7 +46,7 @@ import {
   evaluateUpdateReadiness
 } from "./pwa-lifecycle.js";
 
-const CLIENT_BUILD = "gate-15-1-mobile-convergence-4";
+const CLIENT_BUILD = "gate-15-2-integrity-1";
 const ATTACHMENT_MAX_BYTES = 50 * 1024 * 1024;
 const ATTACHMENT_CHUNK_BYTES = 128 * 1024;
 const VOICE_NOTE_MAX_DURATION_MS = 60_000;
@@ -2001,14 +2001,13 @@ function renderPlan() {
   const validation = plan.validation ?? {};
   setText("plan-status-badge", plan.status ?? "PLAN");
   setText("plan-cot-ribbon", plan.lastCotUid ? `CoT: ${plan.lastCotUid.slice(0, 18)}...` : "CoT: NO PUBLICADO");
-  setText("plan-name", `PLAN: ${plan.name ?? "RUTA NORTE"}`);
+  setText("plan-name", `PLAN: ${plan.name || "SIN PLAN"}`);
   setText("plan-distance", `${metrics.distanceKm ?? 0} km`);
   setText("plan-time", metrics.estimatedMinutes == null ? "SIN RUTA" : formatMinutes(metrics.estimatedMinutes));
   setText("plan-record-count", String(waypoints.length));
   setText("plan-elevation", metrics.elevationSource === "MEASURED" ? `${metrics.elevationGainM} m` : "NO CALC.");
   setText("plan-risk", metrics.risk ?? "NO EVALUADO");
   setText("plan-users-state", `${state.security?.operators?.length ?? "--"} OPS`);
-  setText("plan-relay-state", state.lora?.status ?? "--");
   setText("plan-link-state", state.ip?.status ?? "--");
   setText("plan-validation-state", validation.ok ? (plan.status ?? "VALIDATED") : "PEND.");
   setText("plan-points-layer-state", `${waypoints.length} ACTIVOS`);
@@ -2464,7 +2463,7 @@ function calculatePlanMetrics(points, previous) {
   return {
     ...previous,
     distanceKm: roundedDistance,
-    estimatedMinutes: Math.max(1, Math.round((roundedDistance / 4) * 60))
+    estimatedMinutes: roundedDistance > 0 ? Math.max(1, Math.round((roundedDistance / 4) * 60)) : null
   };
 }
 
