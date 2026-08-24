@@ -34,10 +34,14 @@ export function selectLayoutProfile({ width, height, touch = false }) {
 }
 
 export function resolveShellMode({ manualMode = "", profile }) {
+  if (profile === SHELL_PROFILES.PHONE_LANDSCAPE || profile === SHELL_PROFILES.PHONE_PORTRAIT) {
+    return SHELL_MODES.FIELD;
+  }
+  if (profile === SHELL_PROFILES.TABLET && manualMode !== SHELL_MODES.COMMAND) {
+    return SHELL_MODES.FIELD;
+  }
   if (manualMode === SHELL_MODES.FIELD || manualMode === SHELL_MODES.COMMAND) return manualMode;
-  return profile === SHELL_PROFILES.PHONE_LANDSCAPE || profile === SHELL_PROFILES.PHONE_PORTRAIT
-    ? SHELL_MODES.FIELD
-    : SHELL_MODES.COMMAND;
+  return SHELL_MODES.COMMAND;
 }
 
 export function contextTargetForView(view) {
@@ -63,11 +67,16 @@ export function nextPanelState(current, action, contextAvailable = true, editorA
 export function viewportState({ layoutHeight, visualHeight, offsetTop = 0 }) {
   const layout = Number(layoutHeight);
   const visual = Number(visualHeight);
-  const usableHeight = Number.isFinite(visual) && visual > 0 ? visual : layout;
+  const validLayout = Number.isFinite(layout) && layout > 0 ? layout : null;
+  const validVisual = Number.isFinite(visual) && visual > 0 ? visual : null;
+  const usableHeight = validLayout && validVisual
+    ? Math.min(validLayout, validVisual)
+    : validVisual ?? validLayout ?? 1;
   const keyboardOpen = Number.isFinite(layout) && layout > 0 && usableHeight < layout * 0.72;
+  const boundedOffset = Math.min(Math.max(0, Number(offsetTop) || 0), Math.max(0, usableHeight - 1));
   return {
     usableHeight: Math.max(1, Math.round(usableHeight || 1)),
-    offsetTop: Math.max(0, Math.round(Number(offsetTop) || 0)),
+    offsetTop: Math.round(boundedOffset),
     keyboardOpen
   };
 }
@@ -91,6 +100,7 @@ export function createResponsiveShell({
   const navigationButton = document.getElementById("shell-nav-toggle");
   const contextButton = document.getElementById("shell-context-toggle");
   const planToolsButton = document.getElementById("shell-plan-tools-toggle");
+  const mobileMoreButton = document.getElementById("mobile-more");
   const backdrop = document.getElementById("shell-backdrop");
   const sidebar = document.getElementById("shell-navigation");
   const planTools = document.getElementById("field-plan-tools");
@@ -220,6 +230,7 @@ export function createResponsiveShell({
   navigationButton?.addEventListener("click", () => togglePanel(SHELL_PANELS.NAVIGATION, navigationButton));
   contextButton?.addEventListener("click", () => togglePanel(SHELL_PANELS.CONTEXT, contextButton));
   planToolsButton?.addEventListener("click", () => togglePanel(SHELL_PANELS.EDITOR, planToolsButton));
+  mobileMoreButton?.addEventListener("click", () => togglePanel(SHELL_PANELS.NAVIGATION, mobileMoreButton));
   backdrop?.addEventListener("click", () => closePanels({ restoreFocus: true }));
   document.querySelectorAll("[data-shell-mode]").forEach((button) => button.addEventListener("click", () => setMode(button.dataset.shellMode)));
   document.querySelectorAll(".nav-button").forEach((button) => button.addEventListener("click", () => closePanels()));

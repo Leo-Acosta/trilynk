@@ -8,8 +8,8 @@
     <link rel="manifest" href="/command/manifest.webmanifest">
     <title>TRILYNK Command</title>
     <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
-    <link rel="stylesheet" href="/command/styles.css?v=gate-15-physical-resilience-1">
-    <link rel="stylesheet" href="/command/field-shell.css?v=gate-06-pnt-confidence-1">
+    <link rel="stylesheet" href="/command/styles.css?v=gate-15-1-mobile-convergence-4">
+    <link rel="stylesheet" href="/command/field-shell.css?v=gate-15-1-mobile-convergence-4">
   </head>
   <body>
     <div class="shell">
@@ -589,21 +589,16 @@
             <aside class="plan-side" id="field-context-plan" aria-label="Informacion contextual del plan">
               <section class="panel compact-panel">
                 <h3 id="plan-name">PLAN: RUTA NORTE</h3>
-                <div class="metric-row"><span>DISTANCIA</span><strong id="plan-distance">8.6 km</strong></div>
-                <div class="metric-row"><span>TIEMPO</span><strong id="plan-time">2 h 10</strong></div>
-                <div class="metric-row"><span>PUNTOS</span><strong id="plan-record-count">4</strong></div>
-                <div class="metric-row"><span>DESNIVEL</span><strong id="plan-elevation">420 m</strong></div>
-                <div class="metric-row"><span>RIESGO</span><strong class="warn-text" id="plan-risk">MEDIO</strong></div>
+                <div class="metric-row"><span>DISTANCIA</span><strong id="plan-distance">0 km</strong></div>
+                <div class="metric-row"><span>TIEMPO</span><strong id="plan-time">SIN RUTA</strong></div>
+                <div class="metric-row"><span>PUNTOS</span><strong id="plan-record-count">0</strong></div>
+                <div class="metric-row"><span>DESNIVEL</span><strong id="plan-elevation">NO CALC.</strong></div>
+                <div class="metric-row"><span>RIESGO</span><strong class="warn-text" id="plan-risk">NO EVALUADO</strong></div>
               </section>
 
               <section class="panel compact-panel">
                 <h3>PUNTOS</h3>
-                <div class="plan-point-list" id="plan-waypoint-list">
-                  <div class="plan-list-item"><strong>1</strong><span>Inicio ruta norte</span><small>Marcador DEMO</small></div>
-                  <div class="plan-list-item"><strong>2</strong><span>Mirador alto</span><small>Control visual</small></div>
-                  <div class="plan-list-item"><strong>3</strong><span>Ingreso quebrada</span><small>Riesgo medio</small></div>
-                  <div class="plan-list-item"><strong>4</strong><span>Extraccion</span><small>Punto final</small></div>
-                </div>
+                <div class="plan-point-list" id="plan-waypoint-list"><span class="empty-operator-state">Sin puntos persistidos.</span></div>
               </section>
 
               <section class="panel compact-panel">
@@ -1705,6 +1700,13 @@
 
         <section class="toast" id="toast" aria-live="polite"></section>
       </main>
+      <nav class="mobile-bottom-nav" aria-label="Navegacion operativa movil">
+        <button class="nav-button mobile-nav-button is-active" type="button" data-view="overview"><span>MAP</span><strong>MAPA</strong></button>
+        <button class="nav-button mobile-nav-button" type="button" data-view="operations"><span>MSG</span><strong>MENSAJES</strong></button>
+        <button class="nav-button mobile-nav-button" type="button" data-view="plan"><span>PLN</span><strong>PLAN</strong></button>
+        <button class="nav-button mobile-nav-button mobile-nav-sos" type="button" data-view="sos"><span>SOS</span><strong>SOS</strong></button>
+        <button class="mobile-nav-button" id="mobile-more" type="button" aria-label="Abrir mas funciones"><span>MENU</span><strong>MAS</strong></button>
+      </nav>
     </div>
     <section class="context-action-panel" id="context-action-panel" role="dialog" aria-modal="false" aria-labelledby="context-action-title" hidden>
       <header class="context-action-head">
@@ -1769,6 +1771,6 @@
       </form>
     </section>
 
-    <script src="/command/app.js?v=gate-15-physical-resilience-1" type="module"></script>
+    <script src="/command/app.js?v=gate-15-1-mobile-convergence-4" type="module"></script>
   </body>
 </html>

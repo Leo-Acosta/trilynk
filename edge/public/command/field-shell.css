@@ -1,7 +1,8 @@
 /* Authoritative field composition. Loaded after command styles. */
 [hidden] { display: none !important; }
 .field-label,
-.sidebar-mode-control { display: none; }
+.sidebar-mode-control,
+.mobile-bottom-nav { display: none; }
 
 @media (max-width: 1180px) {
   body[data-shell-mode="CAMPO"] {
@@ -113,6 +114,7 @@
     overflow-x: hidden;
     overflow-y: auto;
   }
+  body[data-shell-mode="CAMPO"] .view:not(.is-visible) { display: none !important; }
   body[data-shell-mode="CAMPO"] .view > *,
   body[data-shell-mode="CAMPO"] .panel,
   body[data-shell-mode="CAMPO"] .map-layout,
@@ -298,4 +300,220 @@
   body[data-shell-mode="CAMPO"] .map-side,
   body[data-shell-mode="CAMPO"] .plan-side,
   body[data-shell-mode="CAMPO"] .plan-field-tools { transition: none; }
+}
+
+/* GATE 15.1: one authoritative phone composition, without page scaling. */
+@media (max-width: 1180px) {
+  body[data-shell-mode="CAMPO"] .summary-grid,
+  body[data-shell-mode="CAMPO"] .voice-bottom { display: none !important; }
+
+  body[data-shell-mode="CAMPO"] #view-operations.view.is-visible {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    height: 100%;
+    min-height: 0;
+    padding: 6px;
+    overflow: hidden;
+  }
+
+  body[data-shell-mode="CAMPO"] #view-operations .voice-layout,
+  body[data-shell-mode="CAMPO"] #view-operations .channel-panel,
+  body[data-shell-mode="CAMPO"] #view-operations .conversation-panel,
+  body[data-shell-mode="CAMPO"] #view-operations .voice-side {
+    height: 100%;
+    min-height: 0;
+    max-height: 100%;
+  }
+
+  body[data-shell-mode="CAMPO"] #view-operations .voice-side {
+    grid-auto-rows: max-content;
+    align-content: start;
+    overflow-y: auto;
+  }
+
+  body[data-shell-mode="CAMPO"] #view-operations .ptt-panel,
+  body[data-shell-mode="CAMPO"] #view-operations .audio-call-panel,
+  body[data-shell-mode="CAMPO"] #view-operations .voice-links,
+  body[data-shell-mode="CAMPO"] #view-operations .reliability-panel,
+  body[data-shell-mode="CAMPO"] #view-operations .fallback-panel {
+    position: static;
+    min-height: 0;
+    overflow: visible;
+  }
+
+  body[data-shell-mode="CAMPO"] #view-operations .ptt-button {
+    width: min(190px, 62vw);
+    height: min(190px, 28dvh);
+    min-height: 132px;
+    margin-inline: auto;
+  }
+
+  body[data-shell-mode="CAMPO"] #view-operations .ptt-button span,
+  body[data-shell-mode="CAMPO"] #view-operations .ptt-button strong {
+    position: static;
+    display: block;
+    overflow-wrap: anywhere;
+    line-height: 1.1;
+  }
+
+  body[data-shell-mode="CAMPO"] .config-layout,
+  body[data-shell-mode="CAMPO"] .video-layout,
+  body[data-shell-mode="CAMPO"] .air-layout {
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+    min-width: 0;
+  }
+
+  body[data-shell-mode="CAMPO"] .config-grid { grid-template-columns: minmax(0, 1fr); }
+  body[data-shell-mode="CAMPO"] .step-tabs {
+    display: flex;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    scroll-snap-type: x proximity;
+  }
+  body[data-shell-mode="CAMPO"] .step-tab {
+    flex: 0 0 auto;
+    min-width: 128px;
+    scroll-snap-align: start;
+  }
+
+  body[data-shell-mode="CAMPO"] .config-map-mini { min-height: 150px; }
+  body[data-shell-mode="CAMPO"] .mission-summary { order: 2; }
+
+  body[data-shell-mode="CAMPO"] #view-video .video-main,
+  body[data-shell-mode="CAMPO"] #view-air .air-main,
+  body[data-shell-mode="CAMPO"] #view-video .video-side,
+  body[data-shell-mode="CAMPO"] #view-air .air-side {
+    min-width: 0;
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 600px), (max-height: 540px) and (orientation: landscape) {
+  body[data-shell-mode="CAMPO"] {
+    --mobile-nav-height: 58px;
+  }
+
+  body[data-shell-mode="CAMPO"] .shell {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) var(--mobile-nav-height);
+    height: var(--trilynk-viewport-height, 100dvh);
+  }
+
+  body[data-shell-mode="CAMPO"] .main {
+    grid-row: 1;
+    height: auto;
+    min-height: 0;
+  }
+
+  body[data-shell-mode="CAMPO"] .mobile-bottom-nav {
+    position: relative;
+    z-index: 80;
+    grid-row: 2;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    min-width: 0;
+    height: var(--mobile-nav-height);
+    padding: 4px max(4px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left));
+    gap: 3px;
+    border-top: 1px solid #29404d;
+    background: #071018;
+  }
+
+  body[data-shell-mode="CAMPO"] .mobile-nav-button,
+  body[data-shell-mode="CAMPO"] .mobile-nav-button.nav-button {
+    display: grid;
+    grid-template-rows: auto auto;
+    place-items: center;
+    width: 100%;
+    min-width: 0;
+    min-height: 48px;
+    padding: 3px 2px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #9eb0ba;
+    font-size: 9px;
+    line-height: 1;
+  }
+
+  body[data-shell-mode="CAMPO"] .mobile-nav-button span { color: #6f8794; font-size: 9px; }
+  body[data-shell-mode="CAMPO"] .mobile-nav-button strong { font-size: 10px; }
+  body[data-shell-mode="CAMPO"] .mobile-nav-button.is-active {
+    border-color: #16bde9;
+    background: rgba(23, 184, 242, .13);
+    color: #25cdf7;
+  }
+  body[data-shell-mode="CAMPO"] .mobile-nav-sos { color: #ff5a53; }
+
+  body[data-shell-mode="CAMPO"] .field-sos { display: none !important; }
+  body[data-shell-mode="CAMPO"] .sidebar,
+  body[data-shell-mode="CAMPO"] #view-overview .map-side,
+  body[data-shell-mode="CAMPO"] #view-plan .plan-side,
+  body[data-shell-mode="CAMPO"] #view-plan .plan-field-tools {
+    bottom: var(--mobile-nav-height);
+  }
+
+  body[data-shell-mode="CAMPO"] .topbar {
+    grid-template-columns: auto minmax(0, 1fr);
+    min-height: 48px;
+    padding: 3px 6px;
+  }
+  body[data-shell-mode="CAMPO"] .topbar .shell-mode-control,
+  body[data-shell-mode="CAMPO"] .topbar .status-cluster { display: none; }
+  body[data-shell-mode="CAMPO"] #shell-nav-toggle { display: none; }
+  body[data-shell-mode="CAMPO"] .mission-title h2 { max-width: 74vw; font-size: 14px; }
+  body[data-shell-mode="CAMPO"] .mission-title p { max-width: 74vw; font-size: 10px; }
+
+  body[data-shell-mode="CAMPO"] .view { padding: 4px; }
+  body[data-shell-mode="CAMPO"] .panel { padding: 8px; }
+  body[data-shell-mode="CAMPO"] .section-head { align-items: flex-start; }
+  body[data-shell-mode="CAMPO"] .section-head p { display: none; }
+
+  body[data-shell-mode="CAMPO"] #view-overview .tactical-map-panel,
+  body[data-shell-mode="CAMPO"] #view-plan .plan-map-panel { padding: 4px; }
+  body[data-shell-mode="CAMPO"] .map-head { min-height: 44px; }
+  body[data-shell-mode="CAMPO"] .map-head > div:first-child { min-width: 92px; }
+  body[data-shell-mode="CAMPO"] .map-tools { max-width: calc(100% - 96px); }
+  body[data-shell-mode="CAMPO"] .map-tools .map-mode { padding-inline: 7px; font-size: 10px; }
+
+  body[data-shell-mode="CAMPO"] #mission-map,
+  body[data-shell-mode="CAMPO"] #view-plan .plan-map {
+    min-height: 0;
+    touch-action: pan-x pan-y;
+  }
+
+  body[data-shell-mode="CAMPO"] #view-operations.view { padding: 4px; }
+  body[data-shell-mode="CAMPO"] .message-pane-switch { padding-bottom: 4px; }
+  body[data-shell-mode="CAMPO"] .message-pane-switch button { min-height: 38px; font-size: 11px; }
+  body[data-shell-mode="CAMPO"] #view-operations .conversation-panel { padding: 7px; gap: 5px; }
+  body[data-shell-mode="CAMPO"] #view-operations .conversation-toolbar { display: none; }
+  body[data-shell-mode="CAMPO"] #view-operations .voice-chat { padding: 6px; }
+  body[data-shell-mode="CAMPO"] #view-operations .voice-message-row {
+    grid-template-columns: minmax(82px, .42fr) minmax(0, 1fr) 70px;
+    gap: 4px;
+  }
+  body[data-shell-mode="CAMPO"] #view-operations .voice-message-row textarea { min-height: 46px; }
+  body[data-shell-mode="CAMPO"] #view-operations .composer-tools { overflow-x: auto; }
+  body[data-shell-mode="CAMPO"] #view-operations .composer-tools button { flex: 0 0 auto; }
+
+  body[data-shell-mode="CAMPO"] .config-actions,
+  body[data-shell-mode="CAMPO"] .plan-actions,
+  body[data-shell-mode="CAMPO"] .audio-call-actions {
+    grid-template-columns: 1fr;
+  }
+
+  body[data-shell-mode="CAMPO"] .metric-row strong,
+  body[data-shell-mode="CAMPO"] .validation-row strong {
+    max-width: 55%;
+    overflow-wrap: anywhere;
+    text-align: right;
+  }
+}
+
+@media (max-height: 540px) and (orientation: landscape) {
+  body[data-shell-mode="CAMPO"] { --mobile-nav-height: 48px; }
+  body[data-shell-mode="CAMPO"] .topbar { min-height: 42px; }
+  body[data-shell-mode="CAMPO"] .mobile-nav-button,
+  body[data-shell-mode="CAMPO"] .mobile-nav-button.nav-button { min-height: 40px; }
 }

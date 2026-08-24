@@ -33,7 +33,9 @@ test("selects real phone, tablet and command layouts without CSS scaling", () =>
   assert.equal(selectLayoutProfile({ width: 0, height: 800, touch: true }), SHELL_PROFILES.COMMAND);
   assert.equal(resolveShellMode({ profile: SHELL_PROFILES.PHONE_LANDSCAPE }), "CAMPO");
   assert.equal(resolveShellMode({ profile: SHELL_PROFILES.COMMAND }), "COMANDO");
-  assert.equal(resolveShellMode({ profile: SHELL_PROFILES.PHONE_LANDSCAPE, manualMode: "COMANDO" }), "COMANDO");
+  assert.equal(resolveShellMode({ profile: SHELL_PROFILES.PHONE_LANDSCAPE, manualMode: "COMANDO" }), "CAMPO");
+  assert.equal(resolveShellMode({ profile: SHELL_PROFILES.PHONE_PORTRAIT, manualMode: "COMANDO" }), "CAMPO");
+  assert.equal(resolveShellMode({ profile: SHELL_PROFILES.TABLET }), "CAMPO");
 });
 
 test("labels Video and Air demo sources without inherited live telemetry", async () => {
@@ -68,6 +70,11 @@ test("uses the visual viewport and detects the on-screen keyboard", () => {
     usableHeight: 430,
     offsetTop: 12,
     keyboardOpen: true
+  });
+  assert.deepEqual(viewportState({ layoutHeight: 844, visualHeight: 1688, offsetTop: 1800 }), {
+    usableHeight: 844,
+    offsetTop: 843,
+    keyboardOpen: false
   });
 });
 
@@ -186,6 +193,35 @@ test("PWA manifest is standalone and service worker bypasses PMTiles range reque
   assert.match(fieldCss, /safe-area-inset/);
   assert.match(fieldCss, /plan-tools-open/);
   assert.match(fieldCss, /--trilynk-viewport-height/);
+  assert.match(fieldCss, /mobile-bottom-nav/);
+  assert.match(fieldCss, /grid-template-columns:\s*repeat\(5/);
+});
+
+test("mobile shell exposes prioritized navigation and plan has no inherited fake waypoints", async () => {
+  const html = await fs.readFile(new URL("../public/command/index.html", import.meta.url), "utf8");
+  const app = await fs.readFile(new URL("../public/command/app.js", import.meta.url), "utf8");
+  assert.match(html, /class="mobile-bottom-nav"/);
+  assert.match(html, /data-view="overview"/);
+  assert.match(html, /data-view="operations"/);
+  assert.match(html, /data-view="plan"/);
+  assert.match(html, /id="mobile-more"/);
+  assert.doesNotMatch(html, /Marcador DEMO/);
+  assert.doesNotMatch(html, /Mirador alto/);
+  assert.match(app, /Sin puntos persistidos/);
+});
+
+test("field shell never lays out inactive views beside the selected mobile workspace", async () => {
+  const css = await fs.readFile(new URL("../public/command/field-shell.css", import.meta.url), "utf8");
+  assert.match(css, /\.view:not\(\.is-visible\)\s*\{\s*display:\s*none\s*!important/);
+  assert.match(css, /#view-operations\.view\.is-visible/);
+  assert.doesNotMatch(css, /#view-operations\.view\s*\{\s*display:\s*grid/);
+});
+
+test("audio UI blocks microphone honestly when the browser context is not secure", async () => {
+  const app = await fs.readFile(new URL("../public/command/app.js", import.meta.url), "utf8");
+  assert.match(app, /window\.isSecureContext/);
+  assert.match(app, /MICROFONO BLOQUEADO: requiere HTTPS/);
+  assert.match(app, /audio-call-start/);
 });
 
 test("HTML, client build and service-worker cache advance together", async () => {

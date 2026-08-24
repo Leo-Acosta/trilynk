@@ -46,7 +46,7 @@ import {
   evaluateUpdateReadiness
 } from "./pwa-lifecycle.js";
 
-const CLIENT_BUILD = "gate-15-physical-resilience-1";
+const CLIENT_BUILD = "gate-15-1-mobile-convergence-4";
 const ATTACHMENT_MAX_BYTES = 50 * 1024 * 1024;
 const ATTACHMENT_CHUNK_BYTES = 128 * 1024;
 const VOICE_NOTE_MAX_DURATION_MS = 60_000;
@@ -281,19 +281,37 @@ const responsiveShell = createResponsiveShell({
     planOfflineMap.resize();
   }
 });
-const pwaLifecycle = createPwaLifecycleController({
-  build: CLIENT_BUILD,
-  captureSnapshot: capturePwaRuntimeSnapshot,
-  onRestore: restorePwaRuntimeSnapshot,
-  onState: renderPwaRuntimeState,
-  onUpdateReady: () => toast("Actualizacion PWA lista. Revise el estado antes de aplicarla."),
-  updateReadiness: () => evaluateUpdateReadiness({
-    planDraftDirty,
-    voiceRecording: voiceNoteState.state === "RECORDING",
-    pttHeld: !["IDLE", "RELEASED", "EXPIRED"].includes(pttClientState.state),
-    callActive: Boolean(audioCallState.call && !["ENDED", "FAILED"].includes(audioCallState.call.state))
-  })
-});
+const pwaLifecycle = createPwaLifecycleSafely();
+
+function createPwaLifecycleSafely() {
+  try {
+    return createPwaLifecycleController({
+      build: CLIENT_BUILD,
+      captureSnapshot: capturePwaRuntimeSnapshot,
+      onRestore: restorePwaRuntimeSnapshot,
+      onState: renderPwaRuntimeState,
+      onUpdateReady: () => toast("Actualizacion PWA lista. Revise el estado antes de aplicarla."),
+      updateReadiness: () => evaluateUpdateReadiness({
+        planDraftDirty,
+        voiceRecording: voiceNoteState.state === "RECORDING",
+        pttHeld: !["IDLE", "RELEASED", "EXPIRED"].includes(pttClientState.state),
+        callActive: Boolean(audioCallState.call && !["ENDED", "FAILED"].includes(audioCallState.call.state))
+      })
+    });
+  } catch (error) {
+    console.error("TRILYNK PWA lifecycle isolated during bootstrap", error);
+    document.body.dataset.pwaLifecycle = "ISOLATED";
+    return {
+      start: () => null,
+      persist: () => null,
+      requestInstall: async () => ({ accepted: false, reason: "PWA_LIFECYCLE_UNAVAILABLE" }),
+      activateUpdate: () => ({ accepted: false, reason: "PWA_LIFECYCLE_UNAVAILABLE" }),
+      state: () => ({ isolated: true })
+    };
+  }
+}
+
+document.body.dataset.runtimeBootstrap = "NAVIGATION_READY";
 
 document.querySelectorAll(".nav-button").forEach((button) => {
   button.addEventListener("click", () => showView(button.dataset.view));
@@ -473,11 +491,23 @@ document.querySelectorAll(".touch-keyboard button").forEach((button) => {
   button.addEventListener("click", () => handleTouchKeyboard(button));
 });
 
-const restoredRuntime = pwaLifecycle.start();
+let restoredRuntime = null;
+try {
+  restoredRuntime = pwaLifecycle.start();
+} catch (error) {
+  console.error("TRILYNK PWA lifecycle isolated during startup", error);
+  document.body.dataset.pwaLifecycle = "ISOLATED";
+  pwaRuntimeState = {
+    ...pwaRuntimeState,
+    lifecycle: "DEGRADED",
+    recoveryWarning: "Lifecycle PWA aislado. La consola operativa continua disponible."
+  };
+}
 physicalProbeState.durableStateRestored = Boolean(restoredRuntime);
 capturePhysicalOrientation();
 showView(restoredRuntime?.view ?? "overview");
 initialize();
+document.body.dataset.runtimeBootstrap = "READY";
 setInterval(tickAirEnduranceClock, 1000);
 setInterval(refreshGpsFreshness, 1000);
 setInterval(refreshPntConfidence, 1000);
@@ -1972,11 +2002,11 @@ function renderPlan() {
   setText("plan-status-badge", plan.status ?? "PLAN");
   setText("plan-cot-ribbon", plan.lastCotUid ? `CoT: ${plan.lastCotUid.slice(0, 18)}...` : "CoT: NO PUBLICADO");
   setText("plan-name", `PLAN: ${plan.name ?? "RUTA NORTE"}`);
-  setText("plan-distance", `${metrics.distanceKm ?? "8.6"} km`);
-  setText("plan-time", formatMinutes(metrics.estimatedMinutes ?? 130));
-  setText("plan-record-count", String(waypoints.length || Math.max(4, state.mission?.records?.length ?? 0)));
+  setText("plan-distance", `${metrics.distanceKm ?? 0} km`);
+  setText("plan-time", metrics.estimatedMinutes == null ? "SIN RUTA" : formatMinutes(metrics.estimatedMinutes));
+  setText("plan-record-count", String(waypoints.length));
   setText("plan-elevation", metrics.elevationSource === "MEASURED" ? `${metrics.elevationGainM} m` : "NO CALC.");
-  setText("plan-risk", metrics.risk ?? "MEDIO");
+  setText("plan-risk", metrics.risk ?? "NO EVALUADO");
   setText("plan-users-state", `${state.security?.operators?.length ?? "--"} OPS`);
   setText("plan-relay-state", state.lora?.status ?? "--");
   setText("plan-link-state", state.ip?.status ?? "--");
@@ -1992,11 +2022,11 @@ function renderPlan() {
     selectedPlanWaypointId = null;
     planMoveMode = false;
   }
-  setHtml("plan-waypoint-list", waypoints.map((point, index) => `
+  setHtml("plan-waypoint-list", waypoints.length ? waypoints.map((point, index) => `
     <button class="plan-list-item${point.id === selectedPlanWaypointId ? " is-selected" : ""}" type="button" data-plan-waypoint-id="${escapeHtml(point.id)}">
       <strong>${index + 1}</strong><span>${escapeHtml(point.label)}</span><small>${escapeHtml(point.role)}</small>
     </button>
-  `).join(""));
+  `).join("") : '<span class="empty-operator-state">Sin puntos persistidos.</span>');
   renderPlanSegments(waypoints);
   renderPlanValidation(plan);
   planOfflineMap.renderPlan(plan, { selectedWaypointId: selectedPlanWaypointId });
@@ -4041,12 +4071,15 @@ function cleanupAudioCallMedia({ preserveCall = false } = {}) {
 
 function renderAudioCallStatus() {
   const call = audioCallState.call;
+  const secureAudio = window.isSecureContext && Boolean(navigator.mediaDevices?.getUserMedia);
   const status = call?.state ?? "SIN LLAMADA";
   setText("audio-call-state", status);
   setText("audio-call-peer", call?.peerId ?? "--");
   setText("audio-call-transport", call ? `${call.transportType} · ${call.direction}` : "RUTA --");
   setText("audio-call-encryption", call?.encryption?.validated ? "DTLS-SRTP VALIDADO" : "DTLS-SRTP PENDIENTE");
-  setText("audio-call-detail", audioCallState.detail);
+  setText("audio-call-detail", secureAudio
+    ? audioCallState.detail
+    : "MICROFONO BLOQUEADO: requiere HTTPS y permiso del navegador. Mensajes de texto siguen operativos por HTTP local.");
   setText("audio-call-rtt", formatAudioMetric(audioCallState.metrics?.rttMs, "ms"));
   setText("audio-call-jitter", formatAudioMetric(audioCallState.metrics?.jitterMs, "ms"));
   setText("audio-call-loss", formatAudioMetric(audioCallState.metrics?.packetLossPercent, "%"));
@@ -4056,7 +4089,7 @@ function renderAudioCallStatus() {
   panel?.classList.toggle("is-degraded", ["CONNECTING", "RECONNECTING", "RINGING"].includes(status));
   panel?.classList.toggle("is-failed", status === "FAILED");
   const terminal = !call || ["ENDED", "FAILED"].includes(status);
-  document.getElementById("audio-call-start").disabled = !terminal || audioCallState.mediaRequestPending;
+  document.getElementById("audio-call-start").disabled = !secureAudio || !terminal || audioCallState.mediaRequestPending;
   document.getElementById("audio-call-answer").disabled = !(call?.direction === "INCOMING" && status === "RINGING");
   document.getElementById("audio-call-end").disabled = terminal;
 }
