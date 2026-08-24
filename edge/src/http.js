@@ -46,6 +46,7 @@ import { PttFloorManager } from "./ptt-floor.js";
 import { AudioCallManager } from "./audio-call-manager.js";
 import { LocalObservability } from "./observability.js";
 import { privacyStatus } from "./privacy.js";
+import { evaluateContinuumReadiness } from "./continuum-readiness.js";
 
 const EDGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const EDGE_NODE_MODULES = path.join(EDGE_ROOT, "node_modules");
@@ -359,6 +360,17 @@ async function route({
         ? releaseReadinessStore.validatePreflight(selectedPreflight, { channel, currentReport: report })
         : { ok: false, error: "release_preflight_required" }
     });
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/v1/continuum/readiness") {
+    const permission = requirePermission(authService, auth.session, "security:view");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    const report = evaluateContinuumReadiness({
+      fieldValidation: fieldValidationStore.get(),
+      deploymentDrill: deploymentDrillStore.get()
+    });
+    sendJson(res, 200, { report });
     return;
   }
 

@@ -2364,6 +2364,36 @@ select {
   border-left: 3px solid var(--amber);
 }
 
+.release-check-row.stale,
+.release-check-row.contradicted {
+  border-left: 3px solid var(--red);
+}
+
+.continuum-preflight {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.continuum-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  background: rgba(7, 13, 17, 0.78);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.continuum-summary strong,
+.continuum-summary b {
+  color: var(--cyan);
+}
+
 #release-field-warning {
   margin-top: 8px;
   border-color: var(--amber);

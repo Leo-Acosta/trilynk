@@ -46,7 +46,7 @@ import {
   evaluateUpdateReadiness
 } from "./pwa-lifecycle.js";
 
-const CLIENT_BUILD = "gate-16-private-release-1";
+const CLIENT_BUILD = "gate-17-continuum-preflight-1";
 const ATTACHMENT_MAX_BYTES = 50 * 1024 * 1024;
 const ATTACHMENT_CHUNK_BYTES = 128 * 1024;
 const VOICE_NOTE_MAX_DURATION_MS = 60_000;
@@ -112,7 +112,8 @@ const endpoints = {
   sync: "/v1/sync/status",
   fieldValidation: "/v1/field-validation",
   deploymentDrill: "/v1/deployment-drill",
-  releaseStatus: "/v1/release/status"
+  releaseStatus: "/v1/release/status",
+  continuumReadiness: "/v1/continuum/readiness"
 };
 
 let autoRefresh = true;
@@ -1012,12 +1013,31 @@ function renderReleaseReadiness() {
       <div><strong>${escapeHtml(check.label)}</strong><small>${escapeHtml(check.detail)}</small></div>
       <em>${check.required ? "OBLIGATORIO" : "NO REQUERIDO"}</em>
     </article>`).join("") || '<div class="item">Sin evaluacion disponible.</div>');
+  renderContinuumReadiness();
+}
+
+function renderContinuumReadiness() {
+  const report = state.continuumReadiness?.report;
+  setText("continuum-status", report?.decision ?? "SIN EVALUAR");
+  setText("continuum-score", `${report?.score ?? 0}% / confianza ${Math.round((report?.confidence ?? 0) * 100)}%`);
+  setText("continuum-declaration", report?.declaration ?? "La evaluacion se carga desde evidencia de Campo y Ensayo.");
+  setText("continuum-next", report?.nextAuthorizedSubgates?.length ? report.nextAuthorizedSubgates.join(" + ") : "BLOQUEADO");
+  setHtml("continuum-check-list", (report?.dimensions ?? []).map((dimension) => `
+    <article class="release-check-row ${dimension.status.toLowerCase()}">
+      <span class="badge ${dimension.status === "PASS" ? "ok" : dimension.status === "PENDING" ? "warn" : "bad"}">${escapeHtml(dimension.status)}</span>
+      <div><strong>${escapeHtml(dimension.label)}</strong><small>${escapeHtml(dimension.detail)}</small></div>
+      <em>${escapeHtml(dimension.action)}</em>
+    </article>`).join("") || '<div class="item">Sin evidencia de prerrequisitos.</div>');
 }
 
 async function refreshReleaseStatus() {
   const channel = document.getElementById("release-channel").value;
-  const payload = await loadJson(`${endpoints.releaseStatus}?channel=${encodeURIComponent(channel)}`);
+  const [payload, continuum] = await Promise.all([
+    loadJson(`${endpoints.releaseStatus}?channel=${encodeURIComponent(channel)}`),
+    loadJson(endpoints.continuumReadiness)
+  ]);
   if (payload && !payload.error) state.releaseStatus = payload;
+  if (continuum && !continuum.error) state.continuumReadiness = continuum;
   renderReleaseReadiness();
 }
 

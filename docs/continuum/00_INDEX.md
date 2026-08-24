@@ -39,5 +39,4 @@ Los estados operacionales canonicos estan en
 |---|---|---|
 | GATE 0 | APROBADO | Baseline reproducible y rollback disponible |
 | GATE 1 | GO CON CONDICIONES | Contratos suficientes para GATE 2-6; CONTINUUM aun NO-GO |
-| GATE 17.0 | BLOQUEADO | Requiere cerrar validacion fisica GATE 4-5 |
-
+| GATE 17.0 | IMPLEMENTADO / BLOQUEADO | Evaluador disponible; requiere cerrar validacion fisica GATE 4-5 |

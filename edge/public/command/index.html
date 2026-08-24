@@ -8,8 +8,8 @@
     <link rel="manifest" href="/command/manifest.webmanifest">
     <title>TRILYNK Command</title>
     <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
-    <link rel="stylesheet" href="/command/styles.css?v=gate-16-private-release-1">
-    <link rel="stylesheet" href="/command/field-shell.css?v=gate-16-private-release-1">
+    <link rel="stylesheet" href="/command/styles.css?v=gate-17-continuum-preflight-1">
+    <link rel="stylesheet" href="/command/field-shell.css?v=gate-17-continuum-preflight-1">
   </head>
   <body>
     <div class="shell">
@@ -1451,6 +1451,21 @@
                 <button class="button success" id="release-candidate" type="button">Crear candidato</button>
               </div>
               <div class="release-check-list" id="release-check-list"></div>
+              <section class="continuum-preflight" aria-labelledby="continuum-title">
+                <div class="section-head">
+                  <div>
+                    <h3 id="continuum-title">GATE 17.0 / PRERREQUISITOS CONTINUUM</h3>
+                    <p>Evaluacion determinista de evidencia de Campo y Ensayo. No habilita subgates con datos simulados.</p>
+                  </div>
+                  <span class="map-mode" id="continuum-status">SIN EVALUAR</span>
+                </div>
+                <div class="continuum-summary">
+                  <strong id="continuum-score">0% / confianza 0%</strong>
+                  <span id="continuum-declaration">La evaluacion se carga desde evidencia de Campo y Ensayo.</span>
+                  <span>Siguiente autorizado: <b id="continuum-next">BLOQUEADO</b></span>
+                </div>
+                <div class="release-check-list" id="continuum-check-list"></div>
+              </section>
             </section>
             <aside class="release-side">
               <section class="panel compact-panel">
@@ -1774,6 +1789,6 @@
       </form>
     </section>
 
-    <script src="/command/app.js?v=gate-16-private-release-1" type="module"></script>
+    <script src="/command/app.js?v=gate-17-continuum-preflight-1" type="module"></script>
   </body>
 </html>

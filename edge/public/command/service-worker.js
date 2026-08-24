@@ -1,4 +1,4 @@
-const BUILD = "gate-16-private-release-1";
+const BUILD = "gate-17-continuum-preflight-1";
 const CACHE_PREFIX = "trilynk-command-";
 const CACHE = `${CACHE_PREFIX}${BUILD}`;
 const CORE_SHELL = [
