@@ -8,8 +8,8 @@
     <link rel="manifest" href="/command/manifest.webmanifest">
     <title>TRILYNK Command</title>
     <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
-    <link rel="stylesheet" href="/command/styles.css?v=gate-15-2-integrity-1">
-    <link rel="stylesheet" href="/command/field-shell.css?v=gate-15-2-integrity-1">
+    <link rel="stylesheet" href="/command/styles.css?v=gate-16-private-release-1">
+    <link rel="stylesheet" href="/command/field-shell.css?v=gate-16-private-release-1">
   </head>
   <body>
     <div class="shell">
@@ -1435,7 +1435,7 @@
               <div class="section-head">
                 <div>
                   <h3>PUERTA DE LIBERACION</h3>
-                  <p>Preflight persistente. Produccion permanece bloqueada sin campo, central y firma verificables.</p>
+                  <p>Preflight sellado y temporal. La liberacion privada permanece en NO-GO sin evidencia fisica completa.</p>
                 </div>
                 <span class="map-mode" id="release-status">SIN PREFLIGHT</span>
               </div>
@@ -1443,7 +1443,7 @@
                 <label>Canal
                   <select id="release-channel">
                     <option value="development">Desarrollo local</option>
-                    <option value="pilot">Piloto de campo</option>
+                    <option value="pilot">Liberacion privada de campo</option>
                     <option value="production">Produccion</option>
                   </select>
                 </label>
@@ -1458,7 +1458,11 @@
                 <div class="release-score"><strong id="release-score">0</strong><span>%</span></div>
                 <div class="sync-notice" id="release-declaration">Ejecute el preflight del canal deseado.</div>
                 <div class="metric-row"><span>Ultimo preflight</span><strong id="release-last">--</strong></div>
+                <div class="metric-row"><span>Vigencia</span><strong id="release-validity">--</strong></div>
+                <div class="metric-row"><span>Sello</span><strong id="release-seal">--</strong></div>
+                <div class="metric-row"><span>Alcance</span><strong id="release-scope">--</strong></div>
                 <div class="metric-row"><span>Candidato</span><strong id="release-latest-candidate">--</strong></div>
+                <div class="sync-notice warning" id="release-field-warning">Un candidato local no habilita despliegue de campo.</div>
               </section>
               <section class="panel compact-panel">
                 <h3>RECUPERACION LOCAL</h3>
@@ -1770,6 +1774,6 @@
       </form>
     </section>
 
-    <script src="/command/app.js?v=gate-15-2-integrity-1" type="module"></script>
+    <script src="/command/app.js?v=gate-16-private-release-1" type="module"></script>
   </body>
 </html>

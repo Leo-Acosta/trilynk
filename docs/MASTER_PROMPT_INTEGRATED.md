@@ -44,7 +44,7 @@ alternativa conservadora y reversible; no se elige silenciosamente.
 | 13 | PWA privada y Android lifecycle | APROBADO SOFTWARE + revision 13.1; instalacion, Doze y CA interna en GATE 15 |
 | 14 | Seguridad, privacidad y observabilidad | APROBADO SOFTWARE; transporte y reposo pendientes |
 | 15 | Pruebas fisicas y resiliencia | READY_FOR_FIELD_EXECUTION; cierre pendiente de ensayo humano/hardware |
-| 16 | Estabilizacion y release privado | PARCIAL |
+| 16 | Estabilizacion y release privado | APROBADO SOFTWARE; NO-GO de campo hasta cerrar GATE 15 |
 | 17 | TRILYNK CONTINUUM 17.0-17.13 | NO-GO hasta cerrar prerequisitos |
 
 ## Estados transversales

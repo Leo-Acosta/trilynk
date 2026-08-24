@@ -46,7 +46,7 @@ import {
   evaluateUpdateReadiness
 } from "./pwa-lifecycle.js";
 
-const CLIENT_BUILD = "gate-15-2-integrity-1";
+const CLIENT_BUILD = "gate-16-private-release-1";
 const ATTACHMENT_MAX_BYTES = 50 * 1024 * 1024;
 const ATTACHMENT_CHUNK_BYTES = 128 * 1024;
 const VOICE_NOTE_MAX_DURATION_MS = 60_000;
@@ -989,11 +989,23 @@ function renderReleaseReadiness() {
   const report = payload?.report;
   const latest = payload?.custody?.latest;
   const candidate = payload?.custody?.candidates?.[0];
-  setText("release-status", report?.status ?? "SIN PREFLIGHT");
+  const selected = payload?.selectedPreflight;
+  const validity = payload?.selectedPreflightValidity;
+  const selectedIsValid = validity?.ok === true;
+  setText("release-status", report?.decision === "GO" ? "GO" : report ? "NO-GO" : "SIN PREFLIGHT");
   setText("release-score", String(report?.score ?? 0));
   setText("release-declaration", report?.declaration ?? "Ejecute el preflight del canal deseado.");
-  setText("release-last", latest ? `${latest.channel} / ${latest.status}` : "--");
+  setText("release-last", selected ? `${selected.channel} / ${selected.status}` : "SIN PREFLIGHT DEL CANAL");
+  setText("release-validity", selectedIsValid ? formatReleaseValidity(selected.expiresAt) : humanizeReleaseError(validity?.error));
+  setText("release-seal", selected?.sealSha256 ? selected.sealSha256.slice(0, 16) : "--");
+  setText("release-scope", report?.scope ?? "--");
   setText("release-latest-candidate", candidate ? `${candidate.channel} / ${candidate.id}` : "--");
+  setText("release-field-warning", report?.channel === "development"
+    ? "El GO local habilita pruebas, no un despliegue privado de campo."
+    : report?.channel === "pilot" && report?.decision !== "GO"
+      ? "NO-GO: complete la matriz fisica aplicable de GATE 15 antes de liberar."
+      : report?.channel === "production" ? "Produccion exige ademas central TAK y firma externa verificables." : "");
+  document.getElementById("release-candidate").disabled = !selectedIsValid;
   setHtml("release-check-list", (report?.checks ?? []).map((check) => `
     <article class="release-check-row ${check.status.toLowerCase()}">
       <span class="badge ${check.status === "PASS" ? "ok" : check.required ? "bad" : "warn"}">${escapeHtml(check.status)}</span>
@@ -1017,9 +1029,30 @@ async function runReleasePreflight() {
 }
 
 async function createReleaseCandidate() {
-  const response = await postJson("/v1/release/candidates", {});
+  const channel = document.getElementById("release-channel").value;
+  const preflightId = state.releaseStatus?.selectedPreflight?.id;
+  if (!preflightId) return toast("Ejecute un preflight vigente para este canal");
+  const response = await postJson("/v1/release/candidates", { channel, preflightId });
   toast(response.ok ? `Candidato ${response.candidate.id} creado` : `Liberacion bloqueada: ${response.error}`);
   await refreshReleaseStatus();
+}
+
+function formatReleaseValidity(expiresAt) {
+  const remainingMs = Date.parse(expiresAt) - Date.now();
+  if (!Number.isFinite(remainingMs) || remainingMs <= 0) return "CADUCADO";
+  return `${Math.max(1, Math.ceil(remainingMs / 60000))} MIN`;
+}
+
+function humanizeReleaseError(error) {
+  return ({
+    release_preflight_required: "NO EJECUTADO",
+    release_preflight_expired: "CADUCADO",
+    release_preflight_integrity_failed: "SELLO INVALIDO",
+    release_evidence_changed: "EVIDENCIA CAMBIO",
+    release_context_changed: "CONTEXTO CAMBIO",
+    release_channel_mismatch: "CANAL DISTINTO",
+    release_preflight_blocked: "NO-GO"
+  })[error] ?? "NO VIGENTE";
 }
 
 async function createRecoverySnapshot() {

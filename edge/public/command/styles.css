@@ -2360,6 +2360,20 @@ select {
   border-left: 3px solid var(--green);
 }
 
+.release-check-row.pending {
+  border-left: 3px solid var(--amber);
+}
+
+#release-field-warning {
+  margin-top: 8px;
+  border-color: var(--amber);
+}
+
+#release-candidate:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .release-score {
   display: flex;
   align-items: baseline;

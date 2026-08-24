@@ -14,6 +14,7 @@ import {
 import { JsonlStore } from "../src/store.js";
 
 const healthyLocalFacts = {
+  buildIdentity: true,
   localApi: true,
   offlineMap: true,
   auditChain: true,
@@ -21,7 +22,8 @@ const healthyLocalFacts = {
   verifiedExport: false,
   fieldValidation: false,
   centralLink: false,
-  releaseSignature: false
+  releaseSignature: false,
+  releaseContext: { build: "gate-16-test", map: "field.pmtiles" }
 };
 
 test("development readiness passes local checks while production remains blocked", () => {
@@ -29,8 +31,11 @@ test("development readiness passes local checks while production remains blocked
   const production = evaluateReleaseReadiness({ channel: "production", facts: healthyLocalFacts });
 
   assert.equal(development.status, "READY");
+  assert.equal(development.decision, "GO");
+  assert.equal(development.scope, "LOCAL_DEVELOPMENT");
   assert.equal(development.score, 100);
   assert.equal(production.status, "BLOCKED");
+  assert.equal(production.decision, "NO_GO");
   assert.deepEqual(production.blockers.map((entry) => entry.id), ["verified-export", "field-validation", "central-link", "release-signature"]);
 });
 
@@ -45,6 +50,43 @@ test("release store persists preflights and refuses a blocked candidate", async 
   const restored = new ReleaseReadinessStore({ filePath });
   await restored.init();
   assert.equal(restored.get().latest.id, report.id);
+});
+
+test("sealed preflight rejects tampering, expiry, channel races and changed evidence", async () => {
+  const store = new ReleaseReadinessStore();
+  const generatedAt = "2026-08-24T12:00:00.000Z";
+  const report = await store.recordPreflight(evaluateReleaseReadiness({ channel: "development", facts: healthyLocalFacts, generatedAt }), "admin");
+  const now = Date.parse(generatedAt) + 60_000;
+
+  assert.equal(store.validatePreflight(report, { channel: "development", currentReport: evaluateReleaseReadiness({ channel: "development", facts: healthyLocalFacts, generatedAt }), now }).ok, true);
+  assert.equal(store.validatePreflight({ ...report, actor: "forged" }, { channel: "development", now }).error, "release_preflight_integrity_failed");
+  assert.equal(store.validatePreflight(report, { channel: "pilot", now }).error, "release_channel_mismatch");
+  assert.equal(store.validatePreflight(report, { channel: "development", now: Date.parse(report.expiresAt) }).error, "release_preflight_expired");
+
+  const changedFacts = { ...healthyLocalFacts, offlineMap: false };
+  const changed = evaluateReleaseReadiness({ channel: "development", facts: changedFacts, generatedAt });
+  assert.equal(store.validatePreflight(report, { channel: "development", currentReport: changed, now }).error, "release_evidence_changed");
+
+  const changedContext = evaluateReleaseReadiness({
+    channel: "development",
+    facts: { ...healthyLocalFacts, releaseContext: { ...healthyLocalFacts.releaseContext, build: "gate-16-next" } },
+    generatedAt
+  });
+  assert.equal(store.validatePreflight(report, { channel: "development", currentReport: changedContext, now }).error, "release_context_changed");
+});
+
+test("candidate creation is idempotent for one sealed preflight", async () => {
+  const store = new ReleaseReadinessStore();
+  const report = await store.recordPreflight(evaluateReleaseReadiness({ channel: "development", facts: healthyLocalFacts }), "admin");
+  const currentReport = evaluateReleaseReadiness({ channel: "development", facts: healthyLocalFacts });
+  const first = await store.createCandidate(report, "admin", { channel: "development", currentReport });
+  const second = await store.createCandidate(report, "admin", { channel: "development", currentReport });
+
+  assert.equal(first.ok, true);
+  assert.equal(first.candidate.declaration, "Candidato local; no apto para despliegue de campo");
+  assert.equal(second.reused, true);
+  assert.equal(second.candidate.id, first.candidate.id);
+  assert.equal(store.get().candidates.length, 1);
 });
 
 test("recovery snapshot verifies and detects tampering without credentials", async (t) => {
@@ -79,8 +121,13 @@ test("HTTP preflight is CSRF protected and candidate creation is admin only", as
 
   const missingCsrf = await fetch(`${baseUrl}/v1/release/preflight`, { method: "POST", headers: { "content-type": "application/json", cookie: supervisor.cookie }, body: "{}" });
   const accepted = await fetch(`${baseUrl}/v1/release/preflight`, { method: "POST", headers: authHeaders(supervisor), body: JSON.stringify({ channel: "development" }) });
+  const acceptedBody = await accepted.json();
   const forbidden = await fetch(`${baseUrl}/v1/release/candidates`, { method: "POST", headers: authHeaders(supervisor), body: "{}" });
-  const candidate = await fetch(`${baseUrl}/v1/release/candidates`, { method: "POST", headers: authHeaders(admin), body: "{}" });
+  const candidate = await fetch(`${baseUrl}/v1/release/candidates`, {
+    method: "POST",
+    headers: authHeaders(admin),
+    body: JSON.stringify({ channel: "development", preflightId: acceptedBody.report.id })
+  });
 
   assert.equal(missingCsrf.status, 403);
   assert.equal(accepted.status, 200);

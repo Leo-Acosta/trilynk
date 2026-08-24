@@ -3,16 +3,20 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 export const RELEASE_CHANNELS = Object.freeze(["development", "pilot", "production"]);
+export const PREFLIGHT_VALIDITY_MS = 15 * 60 * 1000;
 
 const REQUIREMENTS = Object.freeze({
-  development: ["local-api", "offline-map", "audit-chain", "outbox-readable"],
-  pilot: ["local-api", "offline-map", "audit-chain", "outbox-readable", "verified-export", "field-validation"],
-  production: ["local-api", "offline-map", "audit-chain", "outbox-readable", "verified-export", "field-validation", "central-link", "release-signature"]
+  development: ["build-identity", "local-api", "offline-map", "audit-chain", "outbox-readable"],
+  pilot: ["build-identity", "local-api", "offline-map", "audit-chain", "outbox-readable", "verified-export", "field-validation"],
+  production: ["build-identity", "local-api", "offline-map", "audit-chain", "outbox-readable", "verified-export", "field-validation", "central-link", "release-signature"]
 });
 
 export function evaluateReleaseReadiness({ channel = "development", facts = {}, generatedAt = new Date().toISOString() } = {}) {
   if (!RELEASE_CHANNELS.includes(channel)) throw new Error("invalid_release_channel");
+  const generatedAtMs = Date.parse(generatedAt);
+  if (!Number.isFinite(generatedAtMs)) throw new Error("invalid_preflight_timestamp");
   const definitions = [
+    ["build-identity", "Build identificado y reproducible", facts.buildIdentity === true, facts.buildIdentityDetail],
     ["local-api", "API y almacenamiento local", facts.localApi === true, facts.localApiDetail],
     ["offline-map", "Cartografia PMTiles offline", facts.offlineMap === true, facts.offlineMapDetail],
     ["audit-chain", "Cadena de auditoria integra", facts.auditChain === true, facts.auditDetail],
@@ -32,17 +36,22 @@ export function evaluateReleaseReadiness({ channel = "development", facts = {}, 
   }));
   const blockers = checks.filter((check) => check.required && check.status !== "PASS");
   const passedRequired = checks.filter((check) => check.required && check.status === "PASS").length;
+  const decision = blockers.length === 0 ? "GO" : "NO_GO";
+  const scope = channel === "development" ? "LOCAL_DEVELOPMENT" : channel === "pilot" ? "PRIVATE_FIELD" : "PRODUCTION";
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     channel,
+    scope,
     generatedAt,
-    status: blockers.length === 0 ? "READY" : "BLOCKED",
+    expiresAt: new Date(generatedAtMs + PREFLIGHT_VALIDITY_MS).toISOString(),
+    status: decision === "GO" ? "READY" : "BLOCKED",
+    decision,
     score: Math.round((passedRequired / required.size) * 100),
     checks,
     blockers,
-    declaration: blockers.length === 0
-      ? `Canal ${channel} habilitado por preflight local`
-      : `Canal ${channel} bloqueado: faltan ${blockers.length} condiciones obligatorias`
+    evidenceSha256: sha256(canonical(checks.map(({ id, required: requiredCheck, status }) => ({ id, required: requiredCheck, status })))),
+    contextSha256: sha256(canonical(facts.releaseContext ?? {})),
+    declaration: releaseDeclaration({ channel, decision, blockers: blockers.length })
   };
 }
 
@@ -65,24 +74,69 @@ export class ReleaseReadinessStore {
   get() { return structuredClone(this.state); }
 
   async recordPreflight(report, actor) {
-    const row = { ...report, id: `preflight-${Date.now()}`, actor };
+    const row = {
+      ...report,
+      id: `preflight-${crypto.randomUUID()}`,
+      actor: clean(actor),
+      recordedAt: new Date().toISOString()
+    };
+    row.sealSha256 = preflightSeal(row);
     this.state.latest = row;
     this.state.history = [row, ...this.state.history].slice(0, 30);
     await this.persist();
     return structuredClone(row);
   }
 
-  async createCandidate(report, actor) {
-    if (report.status !== "READY") return { ok: false, error: "release_preflight_blocked", report };
+  findPreflight(preflightId) {
+    const id = clean(preflightId);
+    const report = this.state.history.find((entry) => entry.id === id) ?? null;
+    return report ? structuredClone(report) : null;
+  }
+
+  validatePreflight(report, { channel, currentReport, now = Date.now() } = {}) {
+    if (!report) return { ok: false, error: "release_preflight_required" };
+    if (report.schemaVersion !== 2 || report.sealSha256 !== preflightSeal(report)) {
+      return { ok: false, error: "release_preflight_integrity_failed" };
+    }
+    if (channel && report.channel !== channel) return { ok: false, error: "release_channel_mismatch" };
+    if (!Number.isFinite(Date.parse(report.expiresAt)) || Date.parse(report.expiresAt) <= now) {
+      return { ok: false, error: "release_preflight_expired" };
+    }
+    if (currentReport && currentReport.evidenceSha256 !== report.evidenceSha256) {
+      return { ok: false, error: "release_evidence_changed" };
+    }
+    if (currentReport && currentReport.contextSha256 !== report.contextSha256) {
+      return { ok: false, error: "release_context_changed" };
+    }
+    if (report.status !== "READY" || report.decision !== "GO") {
+      return { ok: false, error: "release_preflight_blocked", report };
+    }
+    return { ok: true };
+  }
+
+  async createCandidate(report, actor, options = {}) {
+    const validation = this.validatePreflight(report, options);
+    if (!validation.ok) return { ...validation, report };
+    const existing = this.state.candidates.find((entry) => entry.preflightId === report.id);
+    if (existing) return { ok: true, candidate: structuredClone(existing), reused: true };
     const candidate = {
-      id: `candidate-${Date.now()}`,
+      id: `candidate-${crypto.randomUUID()}`,
       channel: report.channel,
+      scope: report.scope,
       status: "CANDIDATE",
       createdAt: new Date().toISOString(),
-      createdBy: actor,
+      createdBy: clean(actor),
       preflightId: report.id,
-      preflightSha256: sha256(canonical(report))
+      preflightSealSha256: report.sealSha256,
+      evidenceSha256: report.evidenceSha256,
+      contextSha256: report.contextSha256,
+      declaration: report.channel === "development"
+        ? "Candidato local; no apto para despliegue de campo"
+        : report.channel === "pilot"
+          ? "Candidato privado de campo sujeto a custodia y dispositivos autorizados"
+          : "Candidato de produccion sujeto a firma externa y custodia"
     };
+    candidate.sealSha256 = sha256(canonical(candidate));
     this.state.candidates = [candidate, ...this.state.candidates].slice(0, 20);
     await this.persist();
     return { ok: true, candidate: structuredClone(candidate) };
@@ -144,6 +198,21 @@ function normalizeState(value) {
     history: Array.isArray(value?.history) ? value.history.slice(0, 30) : [],
     candidates: Array.isArray(value?.candidates) ? value.candidates.slice(0, 20) : []
   };
+}
+
+function preflightSeal(report) {
+  const { sealSha256: _seal, ...unsigned } = report ?? {};
+  return sha256(canonical(unsigned));
+}
+
+function releaseDeclaration({ channel, decision, blockers }) {
+  if (decision !== "GO") {
+    const label = channel === "pilot" ? "privado de campo" : channel === "production" ? "produccion" : "desarrollo local";
+    return `NO-GO ${label}: faltan ${blockers} condiciones obligatorias`;
+  }
+  if (channel === "development") return "GO local: habilita pruebas de desarrollo, no despliegue de campo";
+  if (channel === "pilot") return "GO privado de campo: evidencias obligatorias completas";
+  return "GO produccion: preflight completo; requiere mantener custodia y firma";
 }
 
 function canonical(value) {

@@ -398,3 +398,17 @@ Antes de continuar desde una sesion nueva, comprobar este archivo, `git status`,
 - Pendiente: ejecutar la matriz en notebook, tablet y celular reales.
 - Siguiente: cerrar evidencias fisicas y luego GATE 16, estabilizacion y release
   privado.
+
+## GATE 16 integrado - estabilizacion y liberacion privada
+
+- Build: `gate-16-private-release-1`.
+- Preflight version 2 sellado por SHA-256 y vigente durante 15 minutos.
+- Canal, build, mapa, exportacion, campana fisica y modo central quedan ligados
+  al contexto evaluado; cualquier cambio obliga a repetir el preflight.
+- La creacion de candidatos exige ID explicito, rol administrador y revalidacion
+  atomica; es idempotente por preflight.
+- `GO local` no equivale a aptitud de campo.
+- La liberacion privada permanece `NO-GO` mientras GATE 15 no este completado.
+- Produccion agrega los bloqueos obligatorios de central TAK autorizado y firma
+  externa.
+- Siguiente: cerrar evidencias fisicas aplicables antes de habilitar GATE 17.

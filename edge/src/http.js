@@ -340,6 +340,7 @@ async function route({
     if (!channel) return sendJson(res, 422, { error: "invalid_release_channel" });
     const facts = await collectReleaseFacts({
       mapsDir,
+      publicDir,
       securityAudit,
       offlineSync,
       operationExportDir,
@@ -347,9 +348,16 @@ async function route({
       fieldValidationStore,
       releaseSignatureConfigured
     });
+    const report = evaluateReleaseReadiness({ channel, facts });
+    const custody = releaseReadinessStore.get();
+    const selectedPreflight = custody.latest?.channel === channel ? custody.latest : null;
     sendJson(res, 200, {
-      report: evaluateReleaseReadiness({ channel, facts }),
-      custody: releaseReadinessStore.get()
+      report,
+      custody,
+      selectedPreflight,
+      selectedPreflightValidity: selectedPreflight
+        ? releaseReadinessStore.validatePreflight(selectedPreflight, { channel, currentReport: report })
+        : { ok: false, error: "release_preflight_required" }
     });
     return;
   }
@@ -360,7 +368,7 @@ async function route({
     const body = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
     const channel = normalizeReleaseChannel(body.channel);
     if (!channel) return sendJson(res, 422, { error: "invalid_release_channel" });
-    const facts = await collectReleaseFacts({ mapsDir, securityAudit, offlineSync, operationExportDir, retentionPolicy, fieldValidationStore, releaseSignatureConfigured });
+    const facts = await collectReleaseFacts({ mapsDir, publicDir, securityAudit, offlineSync, operationExportDir, retentionPolicy, fieldValidationStore, releaseSignatureConfigured });
     const report = await releaseReadinessStore.recordPreflight(evaluateReleaseReadiness({ channel, facts }), auth.session.username);
     const audit = securityAudit.record({ event: "release_preflight_completed", actor: auth.session.username, channel, status: report.status, blockers: report.blockers.map((entry) => entry.id) });
     sendJson(res, 200, { ok: true, report, auditSeal: audit.hash });
@@ -370,15 +378,23 @@ async function route({
   if (req.method === "POST" && url.pathname === "/v1/release/candidates") {
     const permission = requirePermission(authService, auth.session, "operators:admin");
     if (!permission.ok) return sendJson(res, permission.statusCode, permission);
-    const previous = releaseReadinessStore.get().latest;
+    const body = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
+    const channel = normalizeReleaseChannel(body.channel);
+    if (!channel) return sendJson(res, 422, { ok: false, error: "invalid_release_channel" });
+    const previous = releaseReadinessStore.findPreflight(body.preflightId);
     if (!previous) return sendJson(res, 422, { ok: false, error: "release_preflight_required" });
-    const facts = await collectReleaseFacts({ mapsDir, securityAudit, offlineSync, operationExportDir, retentionPolicy, fieldValidationStore, releaseSignatureConfigured });
-    const latest = await releaseReadinessStore.recordPreflight(
-      evaluateReleaseReadiness({ channel: previous.channel, facts }),
-      auth.session.username
-    );
-    const result = await releaseReadinessStore.createCandidate(latest, auth.session.username);
-    const audit = securityAudit.record({ event: result.ok ? "release_candidate_created" : "release_candidate_blocked", actor: auth.session.username, channel: latest.channel, reason: result.error, preflightId: latest.id, revalidated: true });
+    const facts = await collectReleaseFacts({ mapsDir, publicDir, securityAudit, offlineSync, operationExportDir, retentionPolicy, fieldValidationStore, releaseSignatureConfigured });
+    const currentReport = evaluateReleaseReadiness({ channel, facts });
+    const result = await releaseReadinessStore.createCandidate(previous, auth.session.username, { channel, currentReport });
+    const audit = securityAudit.record({
+      event: result.ok ? (result.reused ? "release_candidate_reused" : "release_candidate_created") : "release_candidate_blocked",
+      actor: auth.session.username,
+      channel,
+      reason: result.error,
+      preflightId: previous.id,
+      evidenceSha256: currentReport.evidenceSha256,
+      revalidated: true
+    });
     sendJson(res, result.ok ? 201 : 422, { ...result, auditSeal: audit.hash });
     return;
   }
@@ -2612,6 +2628,7 @@ function check(name, ok, detail) {
 
 async function collectReleaseFacts({
   mapsDir,
+  publicDir,
   securityAudit,
   offlineSync,
   operationExportDir,
@@ -2619,10 +2636,11 @@ async function collectReleaseFacts({
   fieldValidationStore,
   releaseSignatureConfigured
 }) {
-  const [maps, sync, exports] = await Promise.all([
+  const [maps, sync, exports, buildIdentity] = await Promise.all([
     buildMapsStatus(mapsDir),
     offlineSync.status(),
-    listOperationExports(operationExportDir, retentionPolicy)
+    listOperationExports(operationExportDir, retentionPolicy),
+    readReleaseBuildIdentity(publicDir)
   ]);
   const audit = securityAudit.verifyChain();
   const syncCounts = sync.summary?.counts ?? {};
@@ -2630,6 +2648,8 @@ async function collectReleaseFacts({
   const verifiedExport = exports.find((entry) => entry.custody?.verified === true) ?? null;
   const field = fieldValidationStore.get();
   return {
+    buildIdentity: Boolean(buildIdentity.build),
+    buildIdentityDetail: buildIdentity.build ? `${buildIdentity.build} / ${buildIdentity.releasedAt ?? "sin fecha"}` : "Build sin identidad verificable",
     localApi: true,
     localApiDetail: "Core local y almacenamiento respondieron",
     offlineMap: maps.offlineReady === true,
@@ -2645,8 +2665,30 @@ async function collectReleaseFacts({
     centralLink: sync.centralConfigured === true && sync.centralReady === true,
     centralDetail: sync.centralConfigured ? `${sync.mode} / ${sync.transport?.target ?? "central configurado"}` : "Central TAK no configurado",
     releaseSignature: releaseSignatureConfigured === true,
-    signatureDetail: releaseSignatureConfigured ? "Material de firma externo configurado" : "Firma de produccion no configurada"
+    signatureDetail: releaseSignatureConfigured ? "Material de firma externo configurado" : "Firma de produccion no configurada",
+    releaseContext: {
+      build: buildIdentity.build ?? null,
+      map: maps.activeMap?.name ?? null,
+      verifiedExport: verifiedExport?.packageName ?? null,
+      fieldCampaign: field.id ?? null,
+      fieldStatus: field.status ?? null,
+      centralMode: sync.mode ?? null,
+      releaseSignature: releaseSignatureConfigured === true
+    }
   };
+}
+
+async function readReleaseBuildIdentity(publicDir) {
+  const commandRoot = publicDir ? path.join(publicDir, "command") : path.join(EDGE_ROOT, "public", "command");
+  try {
+    const value = JSON.parse(await fs.readFile(path.join(commandRoot, "build.json"), "utf8"));
+    return {
+      build: String(value.build ?? "").trim().slice(0, 120) || null,
+      releasedAt: String(value.releasedAt ?? "").trim().slice(0, 80) || null
+    };
+  } catch {
+    return { build: null, releasedAt: null };
+  }
 }
 
 function normalizeReleaseChannel(value) {
