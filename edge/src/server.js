@@ -17,6 +17,7 @@ import { ReleaseReadinessStore } from "./release-readiness.js";
 import { DeploymentDrillStore } from "./deployment-drill-store.js";
 import { SecureAttachmentStore } from "./attachment-store.js";
 import { OperationalEntityStore } from "./operational-entity-store.js";
+import { DeviceRegistry } from "./device-registry.js";
 
 const store = new JsonlStore(config.dataDir);
 await store.init();
@@ -47,6 +48,8 @@ const attachmentStore = new SecureAttachmentStore({ rootDir: config.attachmentsD
 await attachmentStore.init();
 const operationalEntityStore = new OperationalEntityStore({ filePath: config.operationalEntitiesFile });
 await operationalEntityStore.init();
+const deviceRegistry = new DeviceRegistry({ filePath: `${config.dataDir}/devices/registry.json` });
+await deviceRegistry.init();
 const missionStore = new PersistentMissionStore({
   filePath: `${config.dataDir}/operations/mission-records.jsonl`
 });
@@ -95,6 +98,7 @@ const server = createApp({
   chatStore,
   attachmentStore,
   operationalEntityStore,
+  deviceRegistry,
   missionStore,
   mediaStore,
   airSimulator,

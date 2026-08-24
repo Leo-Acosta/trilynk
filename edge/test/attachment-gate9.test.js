@@ -112,7 +112,7 @@ test("HTTP attachment flow persists verified content, emits FILE message and PEN
     method: "POST", headers: { "content-type": "application/json" }, body: "{}"
   });
   const completed = await completeResponse.json();
-  assert.equal(completeResponse.status, 202);
+  assert.equal(completeResponse.status, 202, JSON.stringify(completed));
   assert.equal(completed.attachment.status, "COMPLETE");
   assert.equal(completed.message.kind, "FILE");
   assert.equal(completed.message.delivery.state, "LOCAL_FILE_QUEUED");
@@ -124,4 +124,65 @@ test("HTTP attachment flow persists verified content, emits FILE message and PEN
   assert.equal(outbox.length, 1);
   assert.equal(outbox[0].status, "PENDING_FILE");
   assert.equal(outbox[0].contentType, "application/vnd.trilynk.attachment-manifest+json;version=1");
+});
+
+test("video messages are verified, persisted as VIDEO_MESSAGE and never routed over LoRa", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "trilynk-video-message-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const queue = new JsonlStore(path.join(root, "queue"));
+  await queue.init();
+  const attachmentStore = new SecureAttachmentStore({ rootDir: path.join(root, "attachments") });
+  const chatStore = new InMemoryMessagingStore();
+  const server = createApp({ store: queue, chatStore, attachmentStore, maxBodyBytes: 32 * 1024 });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const bytes = Buffer.from("TRILYNK VERIFIED VIDEO MESSAGE");
+  const metadata = {
+    idempotencyKey: "video-message-integrity-0001",
+    conversationId: "mission",
+    fileName: "mensaje-operativo.webm",
+    mimeType: "video/webm",
+    sizeBytes: bytes.length,
+    sha256: sha256(bytes),
+    chunkSize: 4096,
+    messageKind: "VIDEO_MESSAGE",
+    durationMs: 3_200
+  };
+
+  const blocked = await fetch(`${base}/v1/chat/attachments`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...metadata, idempotencyKey: "video-message-lora-0001", requestedTransport: "LORA" })
+  });
+  assert.equal(blocked.status, 409);
+  assert.equal((await blocked.json()).error, "files_forbidden_over_lora");
+
+  const initializedResponse = await fetch(`${base}/v1/chat/attachments`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(metadata)
+  });
+  const initialized = await initializedResponse.json();
+  assert.equal(initializedResponse.status, 201);
+  assert.equal(initialized.attachment.messageKind, "VIDEO_MESSAGE");
+  assert.equal(initialized.attachment.mimeType, "video/webm");
+
+  const chunkResponse = await fetch(`${base}/v1/chat/attachments/${initialized.attachment.id}/chunks/0`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ dataBase64: bytes.toString("base64"), sha256: sha256(bytes) })
+  });
+  assert.equal(chunkResponse.status, 202);
+
+  const completeResponse = await fetch(`${base}/v1/chat/attachments/${initialized.attachment.id}/complete`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: "{}"
+  });
+  const completed = await completeResponse.json();
+  assert.equal(completeResponse.status, 202, JSON.stringify(completed));
+  assert.equal(completed.message.kind, "VIDEO_MESSAGE");
+  assert.equal(completed.message.priority, "P2_OPERATIONAL");
+  assert.equal(completed.message.delivery.state, "LOCAL_FILE_QUEUED");
+
+  const content = await fetch(`${base}/v1/chat/attachments/${initialized.attachment.id}/content`);
+  assert.equal(content.status, 200);
+  assert.match(content.headers.get("content-type"), /^video\/webm/);
+  assert.match(content.headers.get("content-disposition"), /^inline/);
+  assert.deepEqual(Buffer.from(await content.arrayBuffer()), bytes);
 });

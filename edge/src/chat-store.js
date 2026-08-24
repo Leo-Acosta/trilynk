@@ -20,10 +20,10 @@ export class InMemoryChatStore {
     if (typeof text !== "string" || text.trim().length === 0 || text.length > 500) {
       throw new Error("message text must be 1-500 chars");
     }
-    if (!["TEXT", "AUDIO_SIGNAL", "VIDEO_SIGNAL", "SYSTEM"].includes(kind)) {
+    if (!["TEXT", "AUDIO_SIGNAL", "VOICE_NOTE", "VIDEO_SIGNAL", "VIDEO_MESSAGE", "FILE", "SYSTEM"].includes(kind)) {
       throw new Error("unsupported message kind");
     }
-    if (["AUDIO_SIGNAL", "VIDEO_SIGNAL"].includes(kind) && transport === "LORA") {
+    if (["AUDIO_SIGNAL", "VOICE_NOTE", "VIDEO_SIGNAL", "VIDEO_MESSAGE", "FILE"].includes(kind) && transport === "LORA") {
       throw new Error("audio and video cannot use lora");
     }
     const message = {

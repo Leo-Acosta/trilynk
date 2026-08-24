@@ -1,4 +1,4 @@
-const BUILD = "gate-17-continuum-preflight-1";
+const BUILD = "gate-15-4-convergence-1";
 const CACHE_PREFIX = "trilynk-command-";
 const CACHE = `${CACHE_PREFIX}${BUILD}`;
 const CORE_SHELL = [
@@ -6,6 +6,7 @@ const CORE_SHELL = [
   "/command/index.html",
   "/command/styles.css",
   "/command/field-shell.css",
+  "/command/gate-15-4.css",
   "/command/app.js",
   "/command/responsive-shell.js",
   "/command/context-actions.js",

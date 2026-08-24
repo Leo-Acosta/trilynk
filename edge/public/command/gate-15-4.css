@@ -1,0 +1,157 @@
+/* GATE 15.4: final convergence layer. Loaded last to resolve legacy rule conflicts. */
+:root {
+  --field-touch: 44px;
+  --field-gap: 10px;
+}
+
+html, body { max-width: 100%; overflow-x: hidden; }
+.app-shell, .workspace, .view, .panel { min-width: 0; }
+button, input, select, textarea { min-height: var(--field-touch); }
+
+body[data-shell-mode="CAMPO"] .admin-only,
+body[data-shell-mode="CAMPO"] .diagnostic-only,
+body[data-shell-mode="CAMPO"] .reliability-panel,
+body[data-shell-mode="CAMPO"] .voice-links,
+body[data-shell-mode="CAMPO"] .fallback-panel { display: none !important; }
+
+body[data-shell-mode="CAMPO"] #view-operations .voice-layout {
+  grid-template-columns: minmax(0, 1fr);
+  height: calc(100dvh - 150px);
+}
+body[data-shell-mode="CAMPO"] #view-operations .channel-panel,
+body[data-shell-mode="CAMPO"] #view-operations .voice-side { display: none; }
+body[data-shell-mode="CAMPO"] #view-operations[data-message-pane="conversations"] .channel-panel,
+body[data-shell-mode="CAMPO"] #view-operations[data-message-pane="comms"] .voice-side { display: flex; }
+body[data-shell-mode="CAMPO"] #view-operations[data-message-pane="timeline"] .conversation-panel { display: grid; }
+body[data-shell-mode="CAMPO"] #view-operations[data-message-pane="conversations"] .conversation-panel,
+body[data-shell-mode="CAMPO"] #view-operations[data-message-pane="comms"] .conversation-panel { display: none; }
+
+#view-operations .conversation-panel {
+  grid-template-rows: auto auto minmax(120px, 1fr) auto;
+  overflow: hidden;
+}
+#view-operations .voice-chat { min-height: 0; overflow: auto; }
+#view-operations .composer-dock { position: relative; inset: auto; }
+#view-operations .message-row { align-items: stretch; }
+#view-operations .message-row textarea { resize: none; min-height: var(--field-touch); max-height: 112px; }
+
+body[data-shell-mode="CAMPO"] #view-overview .map-layout,
+body[data-shell-mode="CAMPO"] #view-plan .plan-layout,
+body[data-shell-mode="CAMPO"] #view-sos .sos-layout { grid-template-columns: minmax(0, 1fr); }
+body[data-shell-mode="CAMPO"] #view-overview .map-side,
+body[data-shell-mode="CAMPO"] #view-plan .plan-side,
+body[data-shell-mode="CAMPO"] #view-sos .sos-side { display: none; }
+
+body[data-shell-mode="CAMPO"] #view-sos .sos-main-panel {
+  height: calc(100dvh - 112px);
+  min-height: 0;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 8px;
+  overflow: hidden;
+}
+body[data-shell-mode="CAMPO"] #view-sos .sos-alert-banner {
+  grid-template-columns: 46px minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 8px 10px;
+}
+body[data-shell-mode="CAMPO"] #view-sos .sos-alert-icon {
+  width: 40px;
+  height: 40px;
+  font-size: 24px;
+}
+body[data-shell-mode="CAMPO"] #view-sos .sos-alert-banner h3 { font-size: 19px; }
+body[data-shell-mode="CAMPO"] #view-sos .sos-alert-banner p { margin-top: 2px; font-size: 12px; }
+body[data-shell-mode="CAMPO"] #view-sos .sos-emergency-form {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px 8px;
+  padding: 8px;
+}
+body[data-shell-mode="CAMPO"] #view-sos .sos-emergency-form label { font-size: 11px; }
+body[data-shell-mode="CAMPO"] #view-sos .sos-emergency-form input,
+body[data-shell-mode="CAMPO"] #view-sos .sos-emergency-form select { min-height: 40px; }
+body[data-shell-mode="CAMPO"] #view-sos .sos-confirm-check { min-height: 40px; }
+body[data-shell-mode="CAMPO"] #view-sos .sos-send-button { min-height: 48px; }
+body[data-shell-mode="CAMPO"] #view-sos .sos-map-stage {
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr) 210px;
+  gap: 8px;
+}
+body[data-shell-mode="CAMPO"] #view-sos .sos-map,
+body[data-shell-mode="CAMPO"] #view-sos .operational-sos-map {
+  min-height: 0;
+  height: 100%;
+}
+body[data-shell-mode="CAMPO"] #view-sos .sos-delivery-grid {
+  grid-template-columns: 1fr;
+  gap: 6px;
+  align-content: stretch;
+}
+body[data-shell-mode="CAMPO"] #view-sos .sos-delivery-grid div {
+  display: grid;
+  align-content: center;
+  padding: 7px 9px;
+}
+body[data-shell-mode="CAMPO"] #view-sos .sos-delivery-grid strong {
+  margin-top: 2px;
+  font-size: 15px;
+}
+
+.device-registry-list { display: grid; gap: 6px; }
+.device-registry-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 8px;
+  align-items: center;
+  padding: 8px;
+  border: 1px solid var(--line, #29404d);
+  background: #07131b;
+}
+.device-registry-row span { min-width: 0; }
+.device-registry-row strong,
+.device-registry-row small { display: block; overflow-wrap: anywhere; }
+.device-registry-row small { color: var(--muted, #9fb0ba); font-size: 11px; }
+.device-registry-row > small { grid-column: 1 / -1; }
+.device-state { font-style: normal; font-weight: 800; color: #ffb000; }
+.device-state-conectado { color: #70d900; }
+.device-state-degradado,
+.device-state-desconectado,
+.device-state-no-compatible { color: #ff4b4b; }
+.device-state-simulado { color: #ffb000; }
+
+@media (max-width: 720px) {
+  :root { --field-gap: 8px; }
+  .workspace { padding: 8px; }
+  .panel { padding: 10px; border-radius: 4px; }
+  .topbar { min-height: 54px; }
+  body[data-shell-mode="CAMPO"] .mobile-bottom-nav { z-index: 500; }
+  .view.is-active { min-height: 0; }
+  .message-pane-switch { display: grid; grid-template-columns: repeat(3, 1fr); }
+  #view-operations .conversation-toolbar { gap: 6px; }
+  #view-operations .voice-filter { overflow-x: auto; flex-wrap: nowrap; }
+  #view-operations .composer-dock { padding: 6px 0 0; }
+  #view-operations .voice-message-row { grid-template-columns: minmax(0, 1fr) auto; }
+  #view-operations .voice-message-row select,
+  #view-operations .brief-fallback { display: none; }
+  #view-operations .message-row .button { min-width: 64px; }
+  body[data-shell-mode="CAMPO"] #view-sos .sos-main-panel {
+    height: calc(100dvh - 122px);
+    overflow-y: auto;
+  }
+  body[data-shell-mode="CAMPO"] #view-sos .sos-alert-banner,
+  body[data-shell-mode="CAMPO"] #view-sos .sos-emergency-form { grid-template-columns: 1fr; }
+  body[data-shell-mode="CAMPO"] #view-sos .sos-alert-icon { display: none; }
+  body[data-shell-mode="CAMPO"] #view-sos .sos-alert-banner > strong {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+  }
+  body[data-shell-mode="CAMPO"] #view-sos .sos-map-stage { grid-template-columns: 1fr; }
+  body[data-shell-mode="CAMPO"] #view-sos .sos-map,
+  body[data-shell-mode="CAMPO"] #view-sos .operational-sos-map { min-height: 42dvh; }
+  body[data-shell-mode="CAMPO"] #view-sos .sos-delivery-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (min-width: 721px) and (max-width: 1180px) {
+  #view-operations .voice-layout { grid-template-columns: 220px minmax(0, 1fr); }
+  #view-operations .voice-side { display: none; }
+}

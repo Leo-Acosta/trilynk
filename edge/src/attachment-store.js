@@ -20,7 +20,9 @@ const ALLOWED_TYPES = new Map([
   ["application/zip", [".zip"]],
   ["audio/webm", [".webm"]],
   ["audio/ogg", [".ogg"]],
-  ["audio/mp4", [".m4a", ".mp4"]]
+  ["audio/mp4", [".m4a", ".mp4"]],
+  ["video/webm", [".webm"]],
+  ["video/mp4", [".mp4"]]
 ]);
 
 export class SecureAttachmentStore {
@@ -232,14 +234,14 @@ function stableMetadata(value) {
 
 function normalizeMessageKind(value) {
   const normalized = String(value ?? "FILE").toUpperCase();
-  if (!["FILE", "VOICE_NOTE"].includes(normalized)) throw new Error("invalid_attachment_message_kind");
+  if (!["FILE", "VOICE_NOTE", "VIDEO_MESSAGE"].includes(normalized)) throw new Error("invalid_attachment_message_kind");
   return normalized;
 }
 
 function normalizeDuration(value) {
   if (value == null || value === "") return null;
   const duration = Number(value);
-  if (!Number.isInteger(duration) || duration < 100 || duration > 60_000) throw new Error("invalid_voice_note_duration");
+  if (!Number.isInteger(duration) || duration < 100 || duration > 60_000) throw new Error("invalid_media_duration");
   return duration;
 }
 

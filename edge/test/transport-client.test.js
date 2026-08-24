@@ -16,7 +16,9 @@ test("client reads transport status", async (t) => {
   const status = await client.status();
 
   assert.equal(status.transportId, "edge-http-local");
-  assert.equal(status.status, "AVAILABLE");
+  assert.equal(status.status, "SIMULADO");
+  assert.equal(status.capabilityAvailable, true);
+  assert.equal(status.connected, false);
   await close();
 });
 

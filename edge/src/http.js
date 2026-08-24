@@ -47,6 +47,7 @@ import { AudioCallManager } from "./audio-call-manager.js";
 import { LocalObservability } from "./observability.js";
 import { privacyStatus } from "./privacy.js";
 import { evaluateContinuumReadiness } from "./continuum-readiness.js";
+import { DeviceRegistry } from "./device-registry.js";
 
 const EDGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const EDGE_NODE_MODULES = path.join(EDGE_ROOT, "node_modules");
@@ -69,6 +70,7 @@ export function createApp({
   chatStore = new InMemoryMessagingStore(),
   attachmentStore = new SecureAttachmentStore({ rootDir: path.join(process.cwd(), "data", "operations", "attachments") }),
   operationalEntityStore = new OperationalEntityStore(),
+  deviceRegistry = new DeviceRegistry(),
   missionStore = new InMemoryMissionStore(),
   missionConfigStore = new MissionConfigStore(),
   missionPlanStore = new MissionPlanStore(),
@@ -112,6 +114,7 @@ export function createApp({
         chatStore,
         attachmentStore,
         operationalEntityStore,
+        deviceRegistry,
         missionStore,
         missionConfigStore,
         missionPlanStore,
@@ -159,6 +162,7 @@ async function route({
   chatStore,
   attachmentStore,
   operationalEntityStore,
+  deviceRegistry,
   missionStore,
   missionConfigStore,
   missionPlanStore,
@@ -1031,7 +1035,13 @@ async function route({
     sendJson(res, 200, {
       transportId: "edge-http-local",
       type: "HALOW_IP_SIMULATED",
-      status: "AVAILABLE",
+      status: "SIMULADO",
+      operationalState: "SIMULADO",
+      capabilityAvailable: true,
+      configured: false,
+      detected: false,
+      connected: false,
+      evidence: "LOCAL_FIXTURE",
       capabilities: {
         messages: true,
         files: false,
@@ -1040,6 +1050,13 @@ async function route({
         sensitiveCommands: false
       }
     });
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/v1/devices") {
+    const permission = requirePermission(authService, auth.session, "mission:view");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    sendJson(res, 200, deviceRegistry.snapshot());
     return;
   }
 
@@ -1087,7 +1104,13 @@ async function route({
     sendJson(res, 200, {
       transportId: "lora-simulated",
       type: "LORA_SIMULATED",
-      status: "AVAILABLE",
+      status: "SIMULADO",
+      operationalState: "SIMULADO",
+      capabilityAvailable: true,
+      configured: false,
+      detected: false,
+      connected: false,
+      evidence: "LOCAL_FIXTURE",
       maxPayloadBytes: 180,
       capabilities: {
         sos: true,
@@ -1415,9 +1438,9 @@ async function route({
         const messageResult = chatStore.addWithResult({
           sender: actor,
           conversationId: attachment.conversationId,
-          text: attachment.caption || (attachment.messageKind === "VOICE_NOTE" ? `Nota de voz: ${attachment.fileName}` : `Archivo: ${attachment.fileName}`),
+          text: attachment.caption || attachmentMessageText(attachment),
           kind: attachment.messageKind ?? "FILE",
-          priority: attachment.messageKind === "VOICE_NOTE" ? "P2_OPERATIONAL" : "P3_FILE",
+          priority: ["VOICE_NOTE", "VIDEO_MESSAGE"].includes(attachment.messageKind) ? "P2_OPERATIONAL" : "P3_FILE",
           transport: attachment.delivery?.primary,
           idempotencyKey: `file-message-${attachment.id}`,
           delivery: attachment.delivery,
@@ -1476,7 +1499,7 @@ async function route({
       securityAudit.record({ event: "attachment_download_requested", actor, attachmentId: attachment.id, conversationId: attachment.conversationId });
       await sendFile(res, attachmentStore.contentFile(attachment.id), {
         contentType: attachment.mimeType,
-        disposition: `${String(attachment.mimeType).startsWith("audio/") ? "inline" : "attachment"}; filename="${attachment.fileName.replace(/["\\]/g, "_")}"`
+        disposition: `${/^(audio|video)\//.test(String(attachment.mimeType)) ? "inline" : "attachment"}; filename="${attachment.fileName.replace(/["\\]/g, "_")}"`
       });
     } catch (error) {
       sendJson(res, 422, { ok: false, error: error.message });
@@ -1506,7 +1529,7 @@ async function route({
     const messageRequest = JSON.parse(body);
     let result;
     try {
-      if (["AUDIO_SIGNAL", "VOICE_NOTE", "VIDEO_SIGNAL"].includes(messageRequest.kind) && messageRequest.transport === "LORA") {
+      if (["AUDIO_SIGNAL", "VOICE_NOTE", "VIDEO_SIGNAL", "VIDEO_MESSAGE"].includes(messageRequest.kind) && messageRequest.transport === "LORA") {
         throw new Error("audio and video cannot use lora");
       }
       const communications = communicationsRuntime.latest ?? evaluateCommunicationsArchitecture(currentCommunicationsInputs({ backhaulConfigured }));
@@ -2910,6 +2933,12 @@ function attachmentReference(attachment) {
     durationMs: attachment.durationMs ?? null,
     downloadUrl: `/v1/chat/attachments/${encodeURIComponent(attachment.id)}/content`
   };
+}
+
+function attachmentMessageText(attachment) {
+  if (attachment.messageKind === "VOICE_NOTE") return `Nota de voz: ${attachment.fileName}`;
+  if (attachment.messageKind === "VIDEO_MESSAGE") return `Mensaje de video: ${attachment.fileName}`;
+  return `Archivo: ${attachment.fileName}`;
 }
 
 function recordPttExpiry(pttFloorManager, securityAudit) {

@@ -4,7 +4,13 @@ export const MESSAGING_CONTRACT_VERSION = "messaging-local-first-v1";
 export const LORA_BRIEF_TEXT_BYTES = 120;
 
 export function planMessageDelivery({ text, kind = "TEXT", communications, allowBriefFallback = false } = {}) {
-  const payloadKind = ["AUDIO_SIGNAL", "VOICE_NOTE"].includes(kind) ? "AUDIO_PTT" : kind === "VIDEO_SIGNAL" ? "VIDEO" : kind === "FILE" ? "FILE" : "TEXT";
+  const payloadKind = ["AUDIO_SIGNAL", "VOICE_NOTE"].includes(kind)
+    ? "AUDIO_PTT"
+    : ["VIDEO_SIGNAL", "VIDEO_MESSAGE"].includes(kind)
+      ? "VIDEO"
+      : kind === "FILE"
+        ? "FILE"
+        : "TEXT";
   const route = communications?.routes?.[payloadKind] ?? unavailableRoute(payloadKind);
   if (route.status === "BLOCKED") return { ok: false, error: "message_route_blocked", route };
   if (route.primary === "LORA" && payloadKind !== "TEXT") return { ok: false, error: payloadKind === "FILE" ? "files_forbidden_over_lora" : "media_forbidden_over_lora", route };

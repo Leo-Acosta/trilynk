@@ -69,7 +69,7 @@ export function createAttachmentOutboxEnvelope(attachment) {
       eventHash: hash,
       contentType: "application/vnd.trilynk.attachment-manifest+json;version=1",
       payload,
-      priority: attachment.messageKind === "VOICE_NOTE" ? "P2_OPERATIONAL" : "P3_FILE",
+      priority: ["VOICE_NOTE", "VIDEO_MESSAGE"].includes(attachment.messageKind) ? "P2_OPERATIONAL" : "P3_FILE",
       status: "PENDING_FILE",
       attemptCount: 0,
       nextAttemptAt: now,

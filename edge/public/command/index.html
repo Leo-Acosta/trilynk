@@ -8,8 +8,8 @@
     <link rel="manifest" href="/command/manifest.webmanifest">
     <title>TRILYNK Command</title>
     <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
-    <link rel="stylesheet" href="/command/styles.css?v=gate-17-continuum-preflight-1">
-    <link rel="stylesheet" href="/command/field-shell.css?v=gate-17-continuum-preflight-1">
+    <link rel="stylesheet" href="/command/styles.css?v=gate-15-4-convergence-1">
+    <link rel="stylesheet" href="/command/field-shell.css?v=gate-15-4-convergence-1">
   </head>
   <body>
     <div class="shell">
@@ -476,10 +476,14 @@
 
                 <section class="config-block">
                   <h3>MAPA Y GEOLOCALIZACION</h3>
-                  <div class="config-map-mini">
-                    <div class="terrain-layer"></div>
-                    <div class="operation-zone"></div>
-                    <div class="map-crosshair"></div>
+                  <div class="config-map-mini operational-map-mini">
+                    <div class="offline-map-layer" id="config-offline-map-layer" aria-label="Cartografia offline de la zona operativa"></div>
+                    <div class="map-runtime-message" id="config-map-runtime">VERIFICANDO CARTOGRAFIA</div>
+                  </div>
+                  <div class="map-context-strip">
+                    <strong id="config-map-state">VERIFICANDO</strong>
+                    <span id="config-map-name">Sin mapa seleccionado</span>
+                    <button class="button secondary" id="config-open-map" type="button">Abrir mapa</button>
                   </div>
                   <div class="config-pair">
                     <label>Latitud centro <input id="config-lat" value="-34.60370" readonly></label>
@@ -506,8 +510,8 @@
               <div class="metric-row"><span>RESPALDO</span><strong id="config-backup-link">--</strong></div>
               <div class="metric-row"><span>SEGURIDAD</span><strong id="config-security-state">--</strong></div>
               <div class="review-box">
-                <span class="badge warn">DEMO</span>
-                <p>La configuracion todavia no escribe en backend. Sirve para convergencia visual y futuro contrato de mision.</p>
+                <span class="badge ok">PERSISTENTE</span>
+                <p>La configuracion se valida y persiste localmente. La activacion requiere datos y cartografia disponibles.</p>
               </div>
             </aside>
           </div>
@@ -686,7 +690,8 @@
                   <button class="filter" type="button" data-chat-kind="TEXT">Texto</button>
                   <button class="filter" type="button" data-chat-kind="VOICE_NOTE">Notas de voz</button>
                   <button class="filter" type="button" data-chat-kind="AUDIO_SIGNAL">PTT</button>
-                  <button class="filter" type="button" data-chat-kind="VIDEO_SIGNAL">Video</button>
+                  <button class="filter" type="button" data-chat-kind="VIDEO_MESSAGE">Videos</button>
+                  <button class="filter" type="button" data-chat-kind="VIDEO_SIGNAL">Solicitud video</button>
                   <button class="filter" type="button" data-chat-kind="FILE">Archivos</button>
                 </div>
                 <label class="message-search">
@@ -697,6 +702,7 @@
               <div id="chat-messages" class="chat-list voice-chat" role="log" aria-live="polite"></div>
 
               <div class="composer-dock">
+                <div class="message-operation-status" id="chat-operation-status" role="status" aria-live="polite">LISTO PARA ENVIAR</div>
                 <div class="message-delivery-strip" id="message-delivery-strip">
                   <span>LOCAL-FIRST</span><strong>COLA DURABLE</strong><span>SIN ACK EXTERNO</span>
                 </div>
@@ -713,6 +719,7 @@
                 <div class="composer-tools" aria-label="Herramientas de mensaje">
                   <button type="button" data-composer-toggle="attachment-transfer">ARCHIVO</button>
                   <button type="button" data-composer-toggle="voice-note-recorder">VOZ</button>
+                  <button type="button" data-composer-toggle="video-message-recorder">CAMARA</button>
                   <button type="button" data-composer-toggle="touch-keyboard">TECLADO</button>
                   <span>El envio externo requiere confirmacion verificable.</span>
                 </div>
@@ -731,13 +738,38 @@
                 <summary><strong>NOTA DE VOZ</strong><span>MICROFONO LOCAL · SHA-256 · SIN LoRa</span></summary>
                 <div class="voice-note-control-row">
                   <button class="button primary" id="voice-note-toggle" type="button">Grabar nota</button>
+                  <button class="button secondary" id="voice-note-pause" type="button" disabled>Pausar</button>
+                  <button class="button green" id="voice-note-send" type="button" disabled>Enviar audio</button>
                   <button class="button danger" id="voice-note-cancel" type="button" disabled>Descartar</button>
                   <div class="voice-note-state" aria-live="polite">
                     <strong id="voice-note-state">LISTA</strong>
                     <span id="voice-note-time">00:00 / 01:00</span>
+                    <span id="voice-note-size">0 B</span>
                   </div>
                 </div>
+                <audio id="voice-note-preview" controls preload="metadata" hidden></audio>
                 <p id="voice-note-detail">La grabacion queda local, se fragmenta y verifica antes de entrar en la cola IP.</p>
+              </details>
+              <details class="video-message-recorder" id="video-message-recorder">
+                <summary><strong>MENSAJE DE VIDEO</strong><span>CAMARA LOCAL · REVISION · SHA-256 · SIN LoRa</span></summary>
+                <div class="video-capture-layout">
+                  <video id="video-message-preview" playsinline muted></video>
+                  <div class="video-capture-controls">
+                    <button class="button primary" id="video-message-toggle" type="button">Abrir camara</button>
+                    <button class="button secondary" id="video-message-pause" type="button" disabled>Pausar</button>
+                    <button class="button secondary" id="video-message-camera" type="button" disabled>Cambiar camara</button>
+                    <button class="button green" id="video-message-send" type="button" disabled>Enviar video</button>
+                    <button class="button danger" id="video-message-cancel" type="button" disabled>Descartar</button>
+                  </div>
+                  <div class="video-message-state" aria-live="polite">
+                    <strong id="video-message-state">LISTA</strong>
+                    <span id="video-message-time">00:00 / 01:00</span>
+                    <span id="video-message-size">0 B</span>
+                    <span id="video-message-resolution">--</span>
+                    <span id="video-message-thumbnail-state">MINIATURA --</span>
+                  </div>
+                </div>
+                <p id="video-message-detail">La camara solo se activa por accion explicita. Revise el clip antes de enviarlo por una ruta IP.</p>
               </details>
               <details class="touch-keyboard" id="touch-keyboard" aria-label="Teclado tactil">
                 <summary class="keyboard-status">
@@ -774,7 +806,7 @@
                 <p id="ptt-floor-detail">Mantener para solicitar turno. Solo señalizacion: PTT no transporta audio.</p>
                 <div class="quick-voice-actions">
                   <button class="button secondary" id="quick-text" type="button">Texto rapido</button>
-                  <button class="button secondary" id="quick-video" type="button">Video</button>
+                  <button class="button secondary" id="quick-video" type="button">Mensaje video</button>
                 </div>
               </section>
 
@@ -1074,6 +1106,14 @@
             </section>
 
             <aside class="links-side">
+              <section class="panel compact-panel diagnostic-only">
+                <div class="panel-title-row">
+                  <h3>DISPOSITIVOS</h3>
+                  <span class="badge" id="device-registry-summary">--</span>
+                </div>
+                <div class="device-registry-list" id="device-registry-list"></div>
+              </section>
+
               <section class="panel compact-panel">
                 <h3>RUTA ACTIVA</h3>
                 <div class="metric-row"><span>Principal</span><strong id="links-primary-route">--</strong></div>
@@ -1308,7 +1348,7 @@
                 <div class="sos-alert-icon">!</div>
                 <div>
                   <h3>GESTION DE EMERGENCIA</h3>
-                  <p>Flujo local LoRa simulado con registro de mapa y bitacora. Requiere confirmacion para evitar activacion accidental.</p>
+                  <p>Flujo local prioritario con posicion, persistencia y bitacora. La aceptacion local no equivale a entrega externa.</p>
                 </div>
                 <strong id="sos-active-state">ARMADO</strong>
               </div>
@@ -1338,10 +1378,9 @@
               </form>
 
               <div class="sos-map-stage">
-                <div class="air-mini-map sos-map">
-                  <div class="air-geofence"></div>
-                  <div class="sos-radius"></div>
-                  <div class="sos-pin">SOS</div>
+                <div class="sos-map operational-sos-map">
+                  <div class="offline-map-layer" id="sos-offline-map-layer" aria-label="Cartografia offline de emergencia"></div>
+                  <div class="map-runtime-message" id="sos-map-runtime">VERIFICANDO CARTOGRAFIA</div>
                 </div>
                 <div class="sos-delivery-grid">
                   <div><span>HaLow/IP</span><strong id="sos-ip-state">--</strong></div>
@@ -1365,9 +1404,9 @@
               <section class="panel compact-panel">
                 <h3>COORDINACION</h3>
                 <button class="button primary" type="button" id="sos-open-map">Abrir mapa</button>
-                <button class="button secondary" type="button" id="sos-fill-gps">Usar GPS demo</button>
+                <button class="button secondary" type="button" id="sos-fill-gps">Usar GPS actual</button>
                 <button class="button danger" type="button" id="sos-cancel">Cancelar SOS</button>
-                <p class="module-policy-copy">Cancelar es visual en esta fase. La revocacion real requerira PIN/rol dedicado.</p>
+                <p class="module-policy-copy">La cancelacion local se registra. Revocar una alerta ya entregada requiere confirmacion del receptor.</p>
               </section>
 
               <section class="panel compact-panel">
@@ -1789,6 +1828,7 @@
       </form>
     </section>
 
-    <script src="/command/app.js?v=gate-17-continuum-preflight-1" type="module"></script>
+    <link rel="stylesheet" href="/command/gate-15-4.css?v=gate-15-4-convergence-3">
+    <script src="/command/app.js?v=gate-15-4-convergence-1" type="module"></script>
   </body>
 </html>

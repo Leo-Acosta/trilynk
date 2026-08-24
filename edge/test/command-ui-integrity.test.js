@@ -33,3 +33,41 @@ test("network-sensitive controls use the single-flight guard", async () => {
   assert.match(app, /runUiActionOnce\("video-health"/);
   assert.match(app, /runUiActionOnce\("air-link-transition"/);
 });
+
+test("shared time formatters required by the render cycle remain defined", async () => {
+  const app = await fs.readFile(appUrl, "utf8");
+  assert.match(app, /function formatTime\(value\)/);
+  assert.match(app, /function formatTimestamp\(value\)/);
+});
+
+test("multimedia composer exposes review-first voice and video controls", async () => {
+  const [html, app] = await Promise.all([
+    fs.readFile(htmlUrl, "utf8"),
+    fs.readFile(appUrl, "utf8")
+  ]);
+  for (const id of [
+    "voice-note-preview",
+    "voice-note-pause",
+    "voice-note-send",
+    "video-message-recorder",
+    "video-message-preview",
+    "video-message-pause",
+    "video-message-camera",
+    "video-message-send",
+    "video-message-cancel"
+  ]) assert.match(html, new RegExp(`id=["']${id}["']`));
+  assert.match(app, /messageKind:\s*"VIDEO_MESSAGE"/);
+  assert.match(app, /function sendVoiceNoteDraft\(/);
+  assert.match(app, /function sendVideoMessageDraft\(/);
+  assert.match(app, /function createLocalVideoThumbnail\(video\)/);
+  assert.match(app, /if \(videoMessageState\.state !== "IDLE"\) discardVideoMessage\(\)/);
+});
+
+test("gate 15.4 convergence layer is loaded after legacy styles", async () => {
+  const html = await fs.readFile(htmlUrl, "utf8");
+  const fieldShell = html.indexOf("field-shell.css");
+  const convergence = html.indexOf("gate-15-4.css");
+  assert.ok(fieldShell >= 0);
+  assert.ok(convergence > fieldShell);
+  assert.match(html, /app\.js\?v=gate-15-4-convergence-1/);
+});

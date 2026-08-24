@@ -46,10 +46,11 @@ import {
   evaluateUpdateReadiness
 } from "./pwa-lifecycle.js";
 
-const CLIENT_BUILD = "gate-17-continuum-preflight-1";
+const CLIENT_BUILD = "gate-15-4-convergence-1";
 const ATTACHMENT_MAX_BYTES = 50 * 1024 * 1024;
 const ATTACHMENT_CHUNK_BYTES = 128 * 1024;
 const VOICE_NOTE_MAX_DURATION_MS = 60_000;
+const VIDEO_MESSAGE_MAX_DURATION_MS = 60_000;
 const PTT_HEARTBEAT_MS = 5_000;
 const MAP_STATUS_RETRY_DELAYS_MS = [0, 400, 1200];
 const MAP_RENDER_RETRY_DELAYS_MS = [0, 600, 1600];
@@ -113,7 +114,8 @@ const endpoints = {
   fieldValidation: "/v1/field-validation",
   deploymentDrill: "/v1/deployment-drill",
   releaseStatus: "/v1/release/status",
-  continuumReadiness: "/v1/continuum/readiness"
+  continuumReadiness: "/v1/continuum/readiness",
+  devices: "/v1/devices"
 };
 
 let autoRefresh = true;
@@ -144,6 +146,26 @@ const voiceNoteState = {
   timer: null,
   autoStop: null,
   discard: false,
+  file: null,
+  previewUrl: "",
+  operationId: 0
+};
+const videoMessageState = {
+  state: "IDLE",
+  recorder: null,
+  stream: null,
+  chunks: [],
+  startedAt: 0,
+  durationMs: 0,
+  mimeType: null,
+  timer: null,
+  autoStop: null,
+  discard: false,
+  file: null,
+  previewUrl: "",
+  thumbnailUrl: "",
+  facingMode: "environment",
+  resolution: "--",
   operationId: 0
 };
 const pttClientState = {
@@ -276,10 +298,18 @@ const planOfflineMap = createOfflineMapGuard({
   containerId: "plan-offline-map-layer",
   onMapClick: addPlanWaypointFromMap
 });
+const configOfflineMap = createOfflineMapGuard({
+  containerId: "config-offline-map-layer"
+});
+const sosOfflineMap = createOfflineMapGuard({
+  containerId: "sos-offline-map-layer"
+});
 const responsiveShell = createResponsiveShell({
   onMapResize: () => {
     offlineMap.resize();
     planOfflineMap.resize();
+    configOfflineMap.resize();
+    sosOfflineMap.resize();
   }
 });
 const pwaLifecycle = createPwaLifecycleSafely();
@@ -432,6 +462,7 @@ document.getElementById("field-sos").addEventListener("click", () => showView("s
 document.getElementById("sos-form").addEventListener("submit", sendSos);
 document.getElementById("sos-form-secondary").addEventListener("submit", sendSos);
 document.getElementById("sos-open-map").addEventListener("click", () => showView("overview"));
+document.getElementById("config-open-map").addEventListener("click", () => showView("overview"));
 document.getElementById("sos-fill-gps").addEventListener("click", fillSosDemoGps);
 document.getElementById("sos-cancel").addEventListener("click", cancelSosVisual);
 document.getElementById("chat-form").addEventListener("submit", sendChatMessage);
@@ -441,7 +472,14 @@ document.getElementById("chat-messages").addEventListener("click", recordMessage
 document.getElementById("attachment-form").addEventListener("submit", uploadSecureAttachment);
 document.getElementById("attachment-list").addEventListener("click", handleAttachmentAction);
 document.getElementById("voice-note-toggle").addEventListener("click", toggleVoiceNoteRecording);
+document.getElementById("voice-note-pause").addEventListener("click", toggleVoiceNotePause);
+document.getElementById("voice-note-send").addEventListener("click", sendVoiceNoteDraft);
 document.getElementById("voice-note-cancel").addEventListener("click", discardVoiceNoteRecording);
+document.getElementById("video-message-toggle").addEventListener("click", toggleVideoMessageCapture);
+document.getElementById("video-message-pause").addEventListener("click", toggleVideoMessagePause);
+document.getElementById("video-message-camera").addEventListener("click", switchVideoMessageCamera);
+document.getElementById("video-message-send").addEventListener("click", sendVideoMessageDraft);
+document.getElementById("video-message-cancel").addEventListener("click", discardVideoMessage);
 document.getElementById("audio-call-start").addEventListener("click", startAudioCall);
 document.getElementById("audio-call-answer").addEventListener("click", answerAudioCall);
 document.getElementById("audio-call-end").addEventListener("click", () => endAudioCall("operator_hangup"));
@@ -449,7 +487,7 @@ document.getElementById("mission-record-form").addEventListener("submit", addMis
 document.getElementById("open-chat").addEventListener("click", focusChat);
 document.getElementById("quick-text").addEventListener("click", sendQuickText);
 configurePttButton(document.getElementById("quick-audio"));
-document.getElementById("quick-video").addEventListener("click", createVideoSession);
+document.getElementById("quick-video").addEventListener("click", openVideoMessageRecorder);
 document.getElementById("quick-audio-video").addEventListener("click", createAudioSession);
 document.getElementById("quick-video-map").addEventListener("click", openVideoOnMap);
 document.getElementById("pwa-status-toggle").addEventListener("click", togglePwaStatusPanel);
@@ -529,7 +567,8 @@ document.addEventListener("visibilitychange", () => {
     persistCriticalStateForLifecycle("visibility_hidden");
     pauseCompassForVisibility();
     releasePttFloor({ reason: "visibility_hidden", silent: true });
-    if (voiceNoteState.state === "RECORDING") stopVoiceNoteRecording({ send: true, reason: "visibility_hidden" });
+    if (["RECORDING", "PAUSED"].includes(voiceNoteState.state)) stopVoiceNoteRecording({ discard: false, reason: "visibility_hidden" });
+    if (["PREVIEW", "RECORDING", "PAUSED"].includes(videoMessageState.state)) discardVideoMessage();
     if (audioCallState.call && !["ENDED", "FAILED"].includes(audioCallState.call.state)) {
       endAudioCall("visibility_hidden");
     }
@@ -544,6 +583,7 @@ window.addEventListener("pagehide", () => {
   releaseCompassResources();
   releasePttFloor({ reason: "pagehide", silent: true, keepalive: true });
   releaseVoiceNoteResources();
+  releaseVideoMessageResources();
   cleanupAudioCallMedia();
 });
 
@@ -740,8 +780,11 @@ async function renderAll() {
   renderVoiceStatus();
   renderVideoStatus();
   renderLinksStatus();
+  renderDeviceRegistry();
   renderModulesStatus();
   renderSosStatus();
+  if (currentView === "settings") await syncConfigOfflineMap();
+  if (currentView === "sos") await syncSosOfflineMap();
   if (!offlineMap.isActive()) {
     mapAdapter.render(state.mission?.records ?? [], state.maps);
   }
@@ -2032,11 +2075,13 @@ function renderMissionConfig() {
   setInputValue("config-start-time", formatMissionTime(timeZone.startsAt));
   setInputValue("config-end-date", formatMissionDate(timeZone.endsAt));
   setInputValue("config-end-time", formatMissionTime(timeZone.endsAt));
-  setInputValue("config-area-label", area.label ?? "SECTOR NORTE - DEMO");
-  setInputValue("config-map-base", area.mapBase ?? "TOPOGRAFICO DEMO - NO MAPLIBRE");
+  const activeMap = state.maps?.activeMap;
+  const mapReady = Boolean(state.maps?.offlineReady && activeMap?.type === "PMTILES");
+  setInputValue("config-area-label", area.label ?? "ZONA OPERATIVA SIN NOMBRE");
+  setInputValue("config-map-base", mapReady ? `${activeMap.name ?? "PMTiles"} / OFFLINE` : area.mapBase ?? "SIN CARTOGRAFIA VALIDADA");
   setInputValue("config-lat", center.lat == null ? "--" : Number(center.lat).toFixed(5));
   setInputValue("config-lon", center.lon == null ? "--" : Number(center.lon).toFixed(5));
-  setInputValue("config-gps-source", area.gpsSource ?? "NAVEGADOR / DEMO, NO SENSOR FISICO");
+  setInputValue("config-gps-source", locationState.current ? `GPS NAVEGADOR / ${locationState.mode}` : area.gpsSource ?? "SIN POSICION OBSERVADA");
   setText("config-status", config.status ?? "DRAFT");
   setText("config-operators-count", String(state.security?.operators?.length ?? "--"));
   setText("config-records-count", String(state.mission?.records?.length ?? "--"));
@@ -2044,6 +2089,8 @@ function renderMissionConfig() {
   setText("config-backup-link", config.networks?.backup ?? state.lora?.status ?? "--");
   setText("config-security-state", config.security?.mode ?? state.security?.firewall?.mode ?? "--");
   setText("config-note", missionConfigNote(config));
+  setText("config-map-state", mapReady ? "MAPA OFFLINE DISPONIBLE" : "SIN MAPA OPERATIVO");
+  setText("config-map-name", mapReady ? activeMap.name ?? "PMTiles activo" : "Revise el mapa operativo");
 }
 
 function renderPlan() {
@@ -2206,6 +2253,21 @@ function renderLinksStatus() {
     : '<span><strong>0</strong>Sin politica reportada</span>');
 }
 
+function renderDeviceRegistry() {
+  const registry = state.devices ?? {};
+  const devices = registry.devices ?? [];
+  const connected = devices.filter((device) => device.state === "CONECTADO").length;
+  const configured = devices.filter((device) => device.configured).length;
+  setText("device-registry-summary", `${connected} CON. / ${configured} CONFIG.`);
+  setHtml("device-registry-list", devices.length
+    ? devices.map((device) => `<div class="device-registry-row">
+        <span><strong>${escapeHtml(device.name)}</strong><small>${escapeHtml(device.type)} / ${escapeHtml(device.adapter)}</small></span>
+        <em class="device-state device-state-${escapeHtml(String(device.state).toLowerCase())}">${escapeHtml(operationalStateLabel(device.state))}</em>
+        <small>${escapeHtml(device.evidence ?? "SIN EVIDENCIA")}</small>
+      </div>`).join("")
+    : '<div class="item">Registro de dispositivos no disponible</div>');
+}
+
 async function refreshCommunicationsArchitecture() {
   if (!csrfToken || !pntState.assessment) return state.communications;
   if (communicationsEvaluationInFlight) return communicationsEvaluationInFlight;
@@ -2278,6 +2340,7 @@ function renderSosStatus() {
   setText("sos-ip-state", state.ip?.status ?? "--");
   setText("sos-lora-state", state.lora?.status ?? "--");
   setText("sos-map-state", `${sosRecords.length} REG.`);
+  setText("sos-gps-state", locationState.current ? locationState.mode : "SIN POSICION");
   setText("sos-payload-max", `${state.lora?.maxPayloadBytes ?? "--"} B`);
   setText("sos-active-state", sosRecords.length ? "SOS REG." : "ARMADO");
   renderItemList("sos-log", sosRecords.slice(-5).reverse(), (record) => `
@@ -2290,6 +2353,13 @@ function renderSosStatus() {
       <small>${escapeHtml(record.createdAt ?? record.ts ?? "--")}</small>
     </div>
   `);
+  if (locationState.current) {
+    const form = document.getElementById("sos-form-secondary");
+    if (form && document.activeElement !== form.elements.lat && document.activeElement !== form.elements.lon) {
+      form.elements.lat.value = Number(locationState.current.lat).toFixed(6);
+      form.elements.lon.value = Number(locationState.current.lon).toFixed(6);
+    }
+  }
 }
 
 async function saveMissionDraft() {
@@ -2627,6 +2697,58 @@ async function performPlanOfflineMapSync() {
   return true;
 }
 
+async function syncContextOfflineMap(mapGuard, { runtimeId, center = null, records = [] } = {}) {
+  const runtime = document.getElementById(runtimeId);
+  const maps = state.maps;
+  const ready = Boolean(maps?.offlineReady && maps?.activeMap?.type === "PMTILES");
+  if (!ready) {
+    mapGuard.destroy();
+    runtime?.classList.add("is-visible", "is-error");
+    if (runtime) runtime.textContent = "MAPA OFFLINE NO DISPONIBLE";
+    return false;
+  }
+  runtime?.classList.add("is-visible");
+  runtime?.classList.remove("is-error");
+  if (runtime) runtime.textContent = "CARGANDO CARTOGRAFIA OFFLINE";
+  const loaded = await loadOfflineMapResilient(mapGuard, maps);
+  if (!loaded.ok) {
+    runtime?.classList.add("is-error");
+    if (runtime) runtime.textContent = `ERROR DE MAPA: ${loaded.reason ?? "carga"}`;
+    return false;
+  }
+  mapGuard.renderRecords(records);
+  mapGuard.updateOperator(locationState.current);
+  const target = locationState.current ?? center;
+  if (target && Number.isFinite(Number(target.lat)) && Number.isFinite(Number(target.lon))) mapGuard.center(target);
+  runtime?.classList.remove("is-visible", "is-error");
+  requestAnimationFrame(() => mapGuard.resize());
+  return true;
+}
+
+async function syncConfigOfflineMap() {
+  const center = state.missionConfig?.config?.area?.center ?? null;
+  const activeMap = state.maps?.activeMap;
+  const loaded = await syncContextOfflineMap(configOfflineMap, {
+    runtimeId: "config-map-runtime",
+    center,
+    records: state.mission?.records ?? []
+  });
+  setText("config-map-state", loaded ? "MAPA OFFLINE ACTIVO" : "SIN MAPA OPERATIVO");
+  setText("config-map-name", loaded ? activeMap?.name ?? "PMTiles activo" : "Revise el mapa operativo");
+  if (loaded) setInputValue("config-map-base", `${activeMap?.name ?? "PMTiles"} / OFFLINE`);
+  return loaded;
+}
+
+async function syncSosOfflineMap() {
+  const form = document.getElementById("sos-form-secondary");
+  const formCenter = form ? { lat: Number(form.elements.lat.value), lon: Number(form.elements.lon.value) } : null;
+  return syncContextOfflineMap(sosOfflineMap, {
+    runtimeId: "sos-map-runtime",
+    center: locationState.current ?? formCenter,
+    records: (state.mission?.records ?? []).filter((record) => record.type === "SOS")
+  });
+}
+
 function setPlanMapHealth(ok, detail) {
   setText("plan-map-mode", ok ? "MAPA REAL" : "FALLBACK");
   setText("plan-map-health", `MAPA: ${detail}`);
@@ -2710,9 +2832,9 @@ function renderNode() {
 }
 
 function renderSummary() {
-  document.getElementById("ip-chip").textContent = state.ip?.status ?? "--";
+  document.getElementById("ip-chip").textContent = operationalStateLabel(state.ip);
   document.getElementById("ip-detail").textContent = state.ip?.transportId ?? "Transporte principal";
-  document.getElementById("lora-chip").textContent = state.lora?.status ?? "--";
+  document.getElementById("lora-chip").textContent = operationalStateLabel(state.lora);
   document.getElementById("media-chip").textContent = state.media?.pttAudio ?? "--";
   document.getElementById("air-chip").textContent = state.air?.mode ?? "--";
   document.getElementById("air-detail").textContent = state.air?.realHardwareConnected ? "Hardware real" : "Sin hardware real";
@@ -2750,8 +2872,26 @@ function renderSecurity() {
 function renderTopStatus() {
   const now = new Date();
   setText("clock-chip", now.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" }));
-  setText("link-status", `${state.ip?.status ?? "--"} / ${state.lora?.status ?? "--"} / ${state.media?.pttAudio ?? "--"}`);
+  setText("link-status", `IP ${operationalStateLabel(state.ip)} / LoRa ${operationalStateLabel(state.lora)}`);
   setText("gps-status", "GPS DEMO");
+}
+
+function operationalStateLabel(source) {
+  const value = source?.operationalState ?? source?.state ?? source?.status ?? "NO_CONFIGURADO";
+  const labels = {
+    CONNECTED: "CONECTADO",
+    AVAILABLE: "CAPACIDAD",
+    AVAILABLE_SIMULATED: "SIMULADO",
+    SIMULATED: "SIMULADO",
+    SIMULADO: "SIMULADO",
+    NOT_CONFIGURED: "NO CONFIG.",
+    NO_CONFIGURADO: "NO CONFIG.",
+    DISCONNECTED: "DESCONECTADO",
+    DESCONECTADO: "DESCONECTADO",
+    DEGRADED: "DEGRADADO",
+    DEGRADADO: "DEGRADADO"
+  };
+  return labels[value] ?? String(value).replaceAll("_", " ");
 }
 
 function renderOperators(operators) {
@@ -2948,8 +3088,9 @@ function renderConversations() {
 function renderChat() {
   const target = document.getElementById("chat-messages");
   const shouldStickToLatest = !target?.children.length || target.scrollHeight - target.scrollTop - target.clientHeight < 80;
+  const selectedCanonicalId = canonicalConversationId(selectedConversationId);
   const messages = (state.chat?.messages ?? [])
-    .filter((message) => (message.conversationId ?? message.channel) === selectedConversationId)
+    .filter((message) => messageConversationId(message) === selectedCanonicalId)
     .filter((message) => !chatKindFilter || message.kind === chatKindFilter)
     .filter((message) => !chatSearchQuery || messageSearchText(message).includes(chatSearchQuery));
   const content = messages.length ? messages.map((message) => {
@@ -2981,6 +3122,16 @@ function renderChat() {
   restoreCurrentMessageDraft();
 }
 
+function messageConversationId(message) {
+  return canonicalConversationId(message?.conversationId ?? message?.channel);
+}
+
+function canonicalConversationId(candidate) {
+  const value = String(candidate ?? "").trim();
+  if (!value || ["general", "mission-general", "mission_general", "room:mission"].includes(value.toLowerCase())) return "mission";
+  return value;
+}
+
 function messageSearchText(message) {
   return [message.sender, message.text, message.kind, message.attachment?.fileName]
     .filter(Boolean)
@@ -3007,16 +3158,20 @@ function messageDeliveryPresentation(message) {
 function renderAttachmentCard(attachment) {
   const hash = String(attachment.sha256 ?? "");
   const isVoiceNote = attachment.messageKind === "VOICE_NOTE" && String(attachment.mimeType ?? "").startsWith("audio/");
+  const isVideoMessage = attachment.messageKind === "VIDEO_MESSAGE" && String(attachment.mimeType ?? "").startsWith("video/");
+  const mediaLabel = isVoiceNote ? "Nota de voz" : isVideoMessage ? "Mensaje de video" : attachment.fileName ?? "Archivo";
   return `<div class="message-attachment">
-    <div><strong>${escapeHtml(isVoiceNote ? "Nota de voz" : attachment.fileName ?? "Archivo")}</strong><small>${isVoiceNote ? `${formatDurationMs(attachment.durationMs)} · ` : ""}${formatBytes(attachment.sizeBytes)} · SHA ${escapeHtml(hash.slice(0, 12))}...</small></div>
+    <div><strong>${escapeHtml(mediaLabel)}</strong><small>${isVoiceNote || isVideoMessage ? `${formatDurationMs(attachment.durationMs)} · ` : ""}${formatBytes(attachment.sizeBytes)} · SHA ${escapeHtml(hash.slice(0, 12))}...</small></div>
     ${isVoiceNote && attachment.downloadUrl ? `<audio controls preload="metadata" src="${escapeHtml(attachment.downloadUrl)}"></audio>` : ""}
+    ${isVideoMessage && attachment.downloadUrl ? `<video controls playsinline preload="metadata" src="${escapeHtml(attachment.downloadUrl)}"></video>` : ""}
     ${attachment.downloadUrl ? `<a class="button secondary" href="${escapeHtml(attachment.downloadUrl)}" download>Descargar</a>` : ""}
   </div>`;
 }
 
 function renderAttachments() {
+  const selectedCanonicalId = canonicalConversationId(selectedConversationId);
   const attachments = (state.chatAttachments?.attachments ?? [])
-    .filter((attachment) => attachment.conversationId === selectedConversationId);
+    .filter((attachment) => canonicalConversationId(attachment.conversationId) === selectedCanonicalId);
   setHtml("attachment-list", attachments.length ? attachments.map((attachment) => `
     <article class="attachment-row">
       <div><strong>${escapeHtml(attachment.fileName)}</strong><small>${formatBytes(attachment.sizeBytes)} · ${escapeHtml(attachment.mimeType)}</small></div>
@@ -3490,19 +3645,26 @@ async function sendSos(event) {
       note: `${text} / ${sosId}`
     });
   }
-  toast(response.accepted ? "SOS LoRa simulado aceptado" : `SOS rechazado: ${response.error}`);
+  toast(response.accepted ? "SOS persistido y aceptado por la cola local; entrega externa pendiente" : `SOS rechazado: ${response.error}`);
   await refresh();
+  if (currentView === "sos") await syncSosOfflineMap();
 }
 
 function fillSosDemoGps() {
   const form = document.getElementById("sos-form-secondary");
-  form.elements.lat.value = "-34.6037";
-  form.elements.lon.value = "-58.3816";
-  toast("GPS demo cargado en SOS");
+  if (!locationState.current) {
+    toast("No existe una posicion GPS observada. Active GPS real antes de completar SOS.");
+    return;
+  }
+  form.elements.lat.value = Number(locationState.current.lat).toFixed(6);
+  form.elements.lon.value = Number(locationState.current.lon).toFixed(6);
+  toast("Posicion GPS actual cargada en SOS");
+  syncSosOfflineMap();
 }
 
 function cancelSosVisual() {
-  toast("Cancelacion visual: requiere PIN/rol en fase posterior");
+  queueLocationAudit("sos_cancel_requested", { reason: "operator_local_cancel" });
+  toast("Solicitud de cancelacion registrada localmente; no confirma revocacion externa");
 }
 
 function configurePttButton(button) {
@@ -3627,7 +3789,7 @@ function clearPttClientState(nextState = "IDLE") {
 }
 
 async function toggleVoiceNoteRecording() {
-  if (voiceNoteState.state === "RECORDING") return stopVoiceNoteRecording({ send: true, reason: "operator_stop" });
+  if (["RECORDING", "PAUSED"].includes(voiceNoteState.state)) return stopVoiceNoteRecording({ discard: false, reason: "operator_stop" });
   if (voiceNoteState.state !== "IDLE" && voiceNoteState.state !== "FAILED") return;
   await startVoiceNoteRecording();
 }
@@ -3664,8 +3826,8 @@ async function startVoiceNoteRecording() {
     recorder.start(1000);
     voiceNoteState.state = "RECORDING";
     voiceNoteState.timer = setInterval(updateVoiceNoteClock, 250);
-    voiceNoteState.autoStop = setTimeout(() => stopVoiceNoteRecording({ send: true, reason: "duration_limit" }), VOICE_NOTE_MAX_DURATION_MS);
-    renderVoiceNoteRecorder("Grabando localmente. Pulse detener para verificar y enviar.");
+    voiceNoteState.autoStop = setTimeout(() => stopVoiceNoteRecording({ discard: false, reason: "duration_limit" }), VOICE_NOTE_MAX_DURATION_MS);
+    renderVoiceNoteRecorder("Grabando localmente. Detenga para revisar antes de enviar.");
   } catch (error) {
     releaseVoiceNoteResources();
     voiceNoteState.state = "FAILED";
@@ -3674,18 +3836,20 @@ async function startVoiceNoteRecording() {
   }
 }
 
-function stopVoiceNoteRecording({ send, reason }) {
-  if (voiceNoteState.state !== "RECORDING" || !voiceNoteState.recorder) return;
+function stopVoiceNoteRecording({ discard = false, reason }) {
+  if (!["RECORDING", "PAUSED"].includes(voiceNoteState.state) || !voiceNoteState.recorder) return;
   voiceNoteState.durationMs = Math.min(VOICE_NOTE_MAX_DURATION_MS, Math.max(100, Date.now() - voiceNoteState.startedAt));
-  voiceNoteState.discard = !send;
-  voiceNoteState.state = send ? "PROCESSING" : "DISCARDING";
+  voiceNoteState.discard = discard;
+  voiceNoteState.state = discard ? "DISCARDING" : "PROCESSING";
   clearVoiceNoteTimers();
-  renderVoiceNoteRecorder(send ? `Finalizando por ${reason}; verificando audio...` : "Descartando nota local...");
+  renderVoiceNoteRecorder(discard ? "Descartando nota local..." : `Finalizando por ${reason}; preparando revision...`);
   voiceNoteState.recorder.stop();
 }
 
 function discardVoiceNoteRecording() {
-  if (voiceNoteState.state === "RECORDING") stopVoiceNoteRecording({ send: false, reason: "operator_discard" });
+  if (["RECORDING", "PAUSED"].includes(voiceNoteState.state)) return stopVoiceNoteRecording({ discard: true, reason: "operator_discard" });
+  resetVoiceNoteState();
+  renderVoiceNoteRecorder("Nota descartada; no se guardo ni transmitio.");
 }
 
 async function finalizeVoiceNote(operationId) {
@@ -3704,13 +3868,43 @@ async function finalizeVoiceNote(operationId) {
   if (!blob.size) return failVoiceNote("La grabación quedó vacía y fue descartada.");
   const extension = voiceExtension(mimeType);
   const file = new File([blob], `nota-voz-${new Date().toISOString().replace(/[:.]/g, "-")}.${extension}`, { type: mimeType, lastModified: Date.now() });
+  voiceNoteState.file = file;
+  voiceNoteState.previewUrl = URL.createObjectURL(blob);
+  voiceNoteState.state = "REVIEW";
+  const preview = document.getElementById("voice-note-preview");
+  preview.src = voiceNoteState.previewUrl;
+  preview.hidden = false;
+  renderVoiceNoteRecorder("Revise el audio. Nada se envia hasta pulsar Enviar audio.");
+}
+
+function toggleVoiceNotePause() {
+  const recorder = voiceNoteState.recorder;
+  if (!recorder) return;
+  if (voiceNoteState.state === "RECORDING") {
+    voiceNoteState.durationMs = Math.min(VOICE_NOTE_MAX_DURATION_MS, Date.now() - voiceNoteState.startedAt);
+    recorder.pause();
+    voiceNoteState.state = "PAUSED";
+    clearVoiceNoteTimers();
+    renderVoiceNoteRecorder("Grabacion pausada. Puede reanudar, detener o descartar.");
+  } else if (voiceNoteState.state === "PAUSED") {
+    recorder.resume();
+    voiceNoteState.startedAt = Date.now() - voiceNoteState.durationMs;
+    voiceNoteState.state = "RECORDING";
+    voiceNoteState.timer = setInterval(updateVoiceNoteClock, 250);
+    voiceNoteState.autoStop = setTimeout(() => stopVoiceNoteRecording({ discard: false, reason: "duration_limit" }), VOICE_NOTE_MAX_DURATION_MS - voiceNoteState.durationMs);
+    renderVoiceNoteRecorder("Grabacion reanudada.");
+  }
+}
+
+async function sendVoiceNoteDraft() {
+  if (voiceNoteState.state !== "REVIEW" || !voiceNoteState.file) return;
   voiceNoteState.state = "UPLOADING";
   renderVoiceNoteRecorder("Fragmentando, verificando SHA-256 y guardando en cola IP...");
   try {
-    await uploadAttachmentFile(file, {
-      caption: `Nota de voz · ${formatDurationMs(durationMs)}`,
+    await uploadAttachmentFile(voiceNoteState.file, {
+      caption: `Nota de voz · ${formatDurationMs(voiceNoteState.durationMs)}`,
       messageKind: "VOICE_NOTE",
-      durationMs
+      durationMs: voiceNoteState.durationMs
     });
     resetVoiceNoteState();
     renderVoiceNoteRecorder("Nota verificada y persistida en la cola IP.");
@@ -3744,31 +3938,43 @@ function clearVoiceNoteTimers() {
 
 function resetVoiceNoteState() {
   releaseVoiceNoteResources();
+  if (voiceNoteState.previewUrl) URL.revokeObjectURL(voiceNoteState.previewUrl);
+  const preview = document.getElementById("voice-note-preview");
+  if (preview) { preview.removeAttribute("src"); preview.hidden = true; preview.load(); }
   voiceNoteState.state = "IDLE";
   voiceNoteState.startedAt = 0;
   voiceNoteState.durationMs = 0;
   voiceNoteState.mimeType = null;
   voiceNoteState.discard = false;
+  voiceNoteState.file = null;
+  voiceNoteState.previewUrl = "";
+  setText("voice-note-size", "0 B");
 }
 
 function updateVoiceNoteClock() {
   if (voiceNoteState.state !== "RECORDING") return;
   voiceNoteState.durationMs = Math.min(VOICE_NOTE_MAX_DURATION_MS, Date.now() - voiceNoteState.startedAt);
   setText("voice-note-time", `${formatDurationMs(voiceNoteState.durationMs)} / 01:00`);
+  setText("voice-note-size", formatBytes(voiceNoteState.file?.size ?? voiceNoteState.chunks.reduce((sum, chunk) => sum + chunk.size, 0)));
 }
 
 function renderVoiceNoteRecorder(detail = null) {
   const panel = document.getElementById("voice-note-recorder");
   const toggle = document.getElementById("voice-note-toggle");
   const cancel = document.getElementById("voice-note-cancel");
+  const pause = document.getElementById("voice-note-pause");
+  const send = document.getElementById("voice-note-send");
   if (!panel || !toggle || !cancel) return;
   panel.classList.toggle("is-recording", voiceNoteState.state === "RECORDING");
   setText("voice-note-state", voiceNoteState.state === "IDLE" ? "LISTA" : voiceNoteState.state);
   setText("voice-note-time", `${formatDurationMs(voiceNoteState.durationMs)} / 01:00`);
   if (detail) setText("voice-note-detail", detail);
-  toggle.textContent = voiceNoteState.state === "RECORDING" ? "Detener y enviar" : "Grabar nota";
-  toggle.disabled = !["IDLE", "FAILED", "RECORDING"].includes(voiceNoteState.state);
-  cancel.disabled = voiceNoteState.state !== "RECORDING";
+  toggle.textContent = ["RECORDING", "PAUSED"].includes(voiceNoteState.state) ? "Detener y revisar" : "Grabar nota";
+  toggle.disabled = !["IDLE", "FAILED", "RECORDING", "PAUSED"].includes(voiceNoteState.state);
+  pause.textContent = voiceNoteState.state === "PAUSED" ? "Reanudar" : "Pausar";
+  pause.disabled = !["RECORDING", "PAUSED"].includes(voiceNoteState.state);
+  send.disabled = voiceNoteState.state !== "REVIEW";
+  cancel.disabled = !["RECORDING", "PAUSED", "REVIEW", "FAILED"].includes(voiceNoteState.state);
 }
 
 function preferredVoiceMimeType() {
@@ -3782,6 +3988,257 @@ function baseMimeType(value) {
 
 function voiceExtension(mimeType) {
   return ({ "audio/ogg": "ogg", "audio/mp4": "m4a" })[mimeType] ?? "webm";
+}
+
+function openVideoMessageRecorder() {
+  showView("operations");
+  const panel = document.getElementById("video-message-recorder");
+  panel.open = true;
+  panel.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  document.getElementById("video-message-toggle").focus({ preventScroll: true });
+}
+
+async function toggleVideoMessageCapture() {
+  if (["RECORDING", "PAUSED"].includes(videoMessageState.state)) return stopVideoMessageRecording({ discard: false, reason: "operator_stop" });
+  if (videoMessageState.state === "PREVIEW") return startVideoMessageRecording();
+  if (["IDLE", "FAILED"].includes(videoMessageState.state)) await openVideoMessageCamera();
+}
+
+async function openVideoMessageCamera() {
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+    videoMessageState.state = "FAILED";
+    return renderVideoMessageRecorder("Camara no disponible: use HTTPS o localhost y un navegador compatible.");
+  }
+  const operationId = ++videoMessageState.operationId;
+  videoMessageState.state = "REQUESTING_PERMISSION";
+  renderVideoMessageRecorder("Solicitando permisos de camara y microfono...");
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      video: { facingMode: { ideal: videoMessageState.facingMode }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24, max: 30 } }
+    });
+    if (operationId !== videoMessageState.operationId) return stream.getTracks().forEach((track) => track.stop());
+    videoMessageState.stream = stream;
+    const settings = stream.getVideoTracks()[0]?.getSettings?.() ?? {};
+    videoMessageState.resolution = settings.width && settings.height ? `${settings.width}x${settings.height}` : "DISPOSITIVO";
+    videoMessageState.state = "PREVIEW";
+    const preview = document.getElementById("video-message-preview");
+    preview.controls = false;
+    preview.muted = true;
+    preview.srcObject = stream;
+    await preview.play().catch(() => {});
+    renderVideoMessageRecorder("Vista previa local. Pulse Grabar video cuando este listo.");
+  } catch (error) {
+    releaseVideoMessageResources();
+    videoMessageState.state = "FAILED";
+    renderVideoMessageRecorder(error.name === "NotAllowedError" ? "Permiso de camara o microfono denegado." : `Camara no disponible: ${error.message}`);
+  }
+}
+
+function startVideoMessageRecording() {
+  if (videoMessageState.state !== "PREVIEW" || !videoMessageState.stream) return;
+  const mimeType = preferredVideoMimeType();
+  const options = { videoBitsPerSecond: 900_000, audioBitsPerSecond: 64_000 };
+  if (mimeType) options.mimeType = mimeType;
+  try {
+    const recorder = new MediaRecorder(videoMessageState.stream, options);
+    const operationId = videoMessageState.operationId;
+    videoMessageState.recorder = recorder;
+    videoMessageState.mimeType = baseMimeType(recorder.mimeType || mimeType || "video/webm");
+    videoMessageState.chunks = [];
+    videoMessageState.startedAt = Date.now();
+    videoMessageState.durationMs = 0;
+    videoMessageState.discard = false;
+    recorder.addEventListener("dataavailable", (event) => { if (event.data?.size) videoMessageState.chunks.push(event.data); });
+    recorder.addEventListener("stop", () => finalizeVideoMessage(operationId), { once: true });
+    recorder.addEventListener("error", () => failVideoMessage("Error del grabador de video local."), { once: true });
+    recorder.start(1000);
+    videoMessageState.state = "RECORDING";
+    videoMessageState.timer = setInterval(updateVideoMessageClock, 250);
+    videoMessageState.autoStop = setTimeout(() => stopVideoMessageRecording({ discard: false, reason: "duration_limit" }), VIDEO_MESSAGE_MAX_DURATION_MS);
+    renderVideoMessageRecorder("Grabando video local. Detenga para revisar antes de enviar.");
+  } catch (error) {
+    failVideoMessage(`No se pudo iniciar la grabacion: ${error.message}`);
+  }
+}
+
+function stopVideoMessageRecording({ discard = false, reason }) {
+  if (!["RECORDING", "PAUSED"].includes(videoMessageState.state) || !videoMessageState.recorder) return;
+  videoMessageState.durationMs = Math.min(VIDEO_MESSAGE_MAX_DURATION_MS, Math.max(100, Date.now() - videoMessageState.startedAt));
+  videoMessageState.discard = discard;
+  videoMessageState.state = discard ? "DISCARDING" : "PROCESSING";
+  clearVideoMessageTimers();
+  renderVideoMessageRecorder(discard ? "Descartando clip local..." : `Finalizando por ${reason}; preparando revision...`);
+  videoMessageState.recorder.stop();
+}
+
+function toggleVideoMessagePause() {
+  const recorder = videoMessageState.recorder;
+  if (!recorder) return;
+  if (videoMessageState.state === "RECORDING") {
+    videoMessageState.durationMs = Math.min(VIDEO_MESSAGE_MAX_DURATION_MS, Date.now() - videoMessageState.startedAt);
+    recorder.pause();
+    videoMessageState.state = "PAUSED";
+    clearVideoMessageTimers();
+  } else if (videoMessageState.state === "PAUSED") {
+    recorder.resume();
+    videoMessageState.startedAt = Date.now() - videoMessageState.durationMs;
+    videoMessageState.state = "RECORDING";
+    videoMessageState.timer = setInterval(updateVideoMessageClock, 250);
+    videoMessageState.autoStop = setTimeout(() => stopVideoMessageRecording({ discard: false, reason: "duration_limit" }), VIDEO_MESSAGE_MAX_DURATION_MS - videoMessageState.durationMs);
+  }
+  renderVideoMessageRecorder(videoMessageState.state === "PAUSED" ? "Grabacion pausada." : "Grabacion reanudada.");
+}
+
+async function finalizeVideoMessage(operationId) {
+  if (operationId !== videoMessageState.operationId) return releaseVideoMessageResources();
+  const discard = videoMessageState.discard;
+  const mimeType = baseMimeType(videoMessageState.mimeType || "video/webm");
+  const chunks = [...videoMessageState.chunks];
+  releaseVideoMessageResources();
+  if (discard) return resetVideoMessageState("Clip descartado; no se guardo ni transmitio.");
+  const blob = new Blob(chunks, { type: mimeType });
+  if (!blob.size) return failVideoMessage("La grabacion quedo vacia y fue descartada.");
+  const extension = mimeType === "video/mp4" ? "mp4" : "webm";
+  videoMessageState.file = new File([blob], `video-${new Date().toISOString().replace(/[:.]/g, "-")}.${extension}`, { type: mimeType, lastModified: Date.now() });
+  videoMessageState.previewUrl = URL.createObjectURL(blob);
+  videoMessageState.state = "REVIEW";
+  const preview = document.getElementById("video-message-preview");
+  preview.srcObject = null;
+  preview.src = videoMessageState.previewUrl;
+  preview.controls = true;
+  preview.muted = false;
+  videoMessageState.thumbnailUrl = await createLocalVideoThumbnail(preview);
+  if (videoMessageState.thumbnailUrl) preview.poster = videoMessageState.thumbnailUrl;
+  renderVideoMessageRecorder("Revise el video. Nada se envia hasta pulsar Enviar video.");
+}
+
+async function createLocalVideoThumbnail(video) {
+  try {
+    if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+      await new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error("thumbnail_timeout")), 3000);
+        video.addEventListener("loadeddata", () => { clearTimeout(timeout); resolve(); }, { once: true });
+        video.addEventListener("error", () => { clearTimeout(timeout); reject(new Error("thumbnail_decode_failed")); }, { once: true });
+        video.load();
+      });
+    }
+    const sourceWidth = video.videoWidth || 640;
+    const sourceHeight = video.videoHeight || 480;
+    const width = Math.min(480, sourceWidth);
+    const height = Math.max(1, Math.round(width * sourceHeight / sourceWidth));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    canvas.getContext("2d", { alpha: false })?.drawImage(video, 0, 0, width, height);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.78));
+    return blob?.size ? URL.createObjectURL(blob) : "";
+  } catch {
+    return "";
+  }
+}
+
+async function sendVideoMessageDraft() {
+  if (videoMessageState.state !== "REVIEW" || !videoMessageState.file) return;
+  videoMessageState.state = "UPLOADING";
+  renderVideoMessageRecorder("Fragmentando, verificando SHA-256 y guardando en cola IP...");
+  try {
+    await uploadAttachmentFile(videoMessageState.file, { caption: `Mensaje de video · ${formatDurationMs(videoMessageState.durationMs)}`, messageKind: "VIDEO_MESSAGE", durationMs: videoMessageState.durationMs });
+    resetVideoMessageState("Video verificado y persistido en la cola IP.");
+  } catch (error) {
+    videoMessageState.state = "FAILED";
+    renderVideoMessageRecorder(`Video detenido: ${humanizeAttachmentError(error.message)}`);
+  }
+}
+
+function discardVideoMessage() {
+  if (["RECORDING", "PAUSED"].includes(videoMessageState.state) && videoMessageState.recorder) {
+    return stopVideoMessageRecording({ discard: true, reason: "operator_discard" });
+  }
+  videoMessageState.operationId += 1;
+  resetVideoMessageState("Clip descartado; camara y microfono liberados.");
+}
+
+async function switchVideoMessageCamera() {
+  if (videoMessageState.state !== "PREVIEW") return;
+  videoMessageState.facingMode = videoMessageState.facingMode === "environment" ? "user" : "environment";
+  releaseVideoMessageResources();
+  videoMessageState.state = "IDLE";
+  await openVideoMessageCamera();
+}
+
+function releaseVideoMessageResources() {
+  clearVideoMessageTimers();
+  videoMessageState.stream?.getTracks().forEach((track) => track.stop());
+  videoMessageState.stream = null;
+  videoMessageState.recorder = null;
+  videoMessageState.chunks = [];
+  const preview = document.getElementById("video-message-preview");
+  if (preview?.srcObject) preview.srcObject = null;
+}
+
+function resetVideoMessageState(detail = null) {
+  releaseVideoMessageResources();
+  if (videoMessageState.previewUrl) URL.revokeObjectURL(videoMessageState.previewUrl);
+  if (videoMessageState.thumbnailUrl) URL.revokeObjectURL(videoMessageState.thumbnailUrl);
+  const preview = document.getElementById("video-message-preview");
+  if (preview) { preview.removeAttribute("src"); preview.removeAttribute("poster"); preview.controls = false; preview.muted = true; preview.load(); }
+  videoMessageState.state = "IDLE";
+  videoMessageState.startedAt = 0;
+  videoMessageState.durationMs = 0;
+  videoMessageState.mimeType = null;
+  videoMessageState.file = null;
+  videoMessageState.previewUrl = "";
+  videoMessageState.thumbnailUrl = "";
+  videoMessageState.resolution = "--";
+  videoMessageState.discard = false;
+  renderVideoMessageRecorder(detail);
+}
+
+function clearVideoMessageTimers() {
+  clearInterval(videoMessageState.timer);
+  clearTimeout(videoMessageState.autoStop);
+  videoMessageState.timer = null;
+  videoMessageState.autoStop = null;
+}
+
+function updateVideoMessageClock() {
+  if (videoMessageState.state !== "RECORDING") return;
+  videoMessageState.durationMs = Math.min(VIDEO_MESSAGE_MAX_DURATION_MS, Date.now() - videoMessageState.startedAt);
+  renderVideoMessageRecorder();
+}
+
+function renderVideoMessageRecorder(detail = null) {
+  const stateKey = videoMessageState.state;
+  const panel = document.getElementById("video-message-recorder");
+  if (!panel) return;
+  panel.classList.toggle("is-recording", stateKey === "RECORDING");
+  setText("video-message-state", stateKey === "IDLE" ? "LISTA" : stateKey);
+  setText("video-message-time", `${formatDurationMs(videoMessageState.durationMs)} / 01:00`);
+  setText("video-message-size", formatBytes(videoMessageState.file?.size ?? videoMessageState.chunks.reduce((sum, chunk) => sum + chunk.size, 0)));
+  setText("video-message-resolution", videoMessageState.resolution);
+  setText("video-message-thumbnail-state", videoMessageState.thumbnailUrl ? "MINIATURA LOCAL" : "MINIATURA --");
+  if (detail) setText("video-message-detail", detail);
+  const toggle = document.getElementById("video-message-toggle");
+  toggle.textContent = stateKey === "PREVIEW" ? "Grabar video" : ["RECORDING", "PAUSED"].includes(stateKey) ? "Detener y revisar" : "Abrir camara";
+  toggle.disabled = !["IDLE", "FAILED", "PREVIEW", "RECORDING", "PAUSED"].includes(stateKey);
+  const pause = document.getElementById("video-message-pause");
+  pause.textContent = stateKey === "PAUSED" ? "Reanudar" : "Pausar";
+  pause.disabled = !["RECORDING", "PAUSED"].includes(stateKey);
+  document.getElementById("video-message-camera").disabled = stateKey !== "PREVIEW";
+  document.getElementById("video-message-send").disabled = stateKey !== "REVIEW";
+  document.getElementById("video-message-cancel").disabled = !["PREVIEW", "RECORDING", "PAUSED", "REVIEW", "FAILED"].includes(stateKey);
+}
+
+function failVideoMessage(detail) {
+  releaseVideoMessageResources();
+  videoMessageState.state = "FAILED";
+  renderVideoMessageRecorder(detail);
+  toast(detail);
+}
+
+function preferredVideoMimeType() {
+  return ["video/webm;codecs=vp8,opus", "video/webm", "video/mp4"].find((type) => MediaRecorder.isTypeSupported?.(type)) ?? "";
 }
 
 function formatDurationMs(value) {
@@ -4249,8 +4706,14 @@ function toggleComposerTool(id) {
   if (!tool) return;
   const nextOpen = !tool.open;
   document.querySelectorAll(".composer-dock details[open]").forEach((candidate) => {
-    if (candidate !== tool) candidate.removeAttribute("open");
+    if (candidate !== tool) {
+      if (candidate.id === "voice-note-recorder" && voiceNoteState.state !== "IDLE") discardVoiceNote();
+      if (candidate.id === "video-message-recorder" && videoMessageState.state !== "IDLE") discardVideoMessage();
+      candidate.removeAttribute("open");
+    }
   });
+  if (!nextOpen && id === "voice-note-recorder" && voiceNoteState.state !== "IDLE") discardVoiceNote();
+  if (!nextOpen && id === "video-message-recorder" && videoMessageState.state !== "IDLE") discardVideoMessage();
   tool.open = nextOpen;
   if (id === "touch-keyboard" && nextOpen) document.getElementById("message-input")?.focus();
 }
@@ -4339,7 +4802,7 @@ async function uploadAttachmentFile(file, { caption = "", messageKind = "FILE", 
   const fileSha256 = await sha256Hex(wholeBuffer);
   const mimeType = inferAttachmentMime(file);
   const conversationKey = selectedConversationId.replace(/[^a-zA-Z0-9._:@-]/g, "-").slice(0, 24);
-  const prefix = messageKind === "VOICE_NOTE" ? "voice" : "file";
+  const prefix = messageKind === "VOICE_NOTE" ? "voice" : messageKind === "VIDEO_MESSAGE" ? "video" : "file";
   const init = await postJson(endpoints.chatAttachments, {
     conversationId: selectedConversationId,
     fileName: file.name,
@@ -4366,12 +4829,17 @@ async function uploadAttachmentFile(file, { caption = "", messageKind = "FILE", 
       sha256: chunkSha256
     });
     if (!uploaded.ok) throw new Error(uploaded.error ?? `chunk_${index}_failed`);
-    setAttachmentProgress(`${messageKind === "VOICE_NOTE" ? "Audio" : "Fragmento"} ${index + 1}/${attachment.chunkCount} verificado`, (index + 1) / attachment.chunkCount);
+    const fragmentLabel = messageKind === "VOICE_NOTE" ? "Audio" : messageKind === "VIDEO_MESSAGE" ? "Video" : "Fragmento";
+    setAttachmentProgress(`${fragmentLabel} ${index + 1}/${attachment.chunkCount} verificado`, (index + 1) / attachment.chunkCount);
   }
   const completed = await postJson(`${endpoints.chatAttachments}/${encodeURIComponent(attachment.id)}/complete`, {});
   if (!completed.ok) throw new Error(completed.error ?? "attachment_completion_failed");
   setAttachmentProgress(`INTEGRIDAD OK · SHA-256 ${fileSha256.slice(0, 16)}...`, 1);
-  toast(messageKind === "VOICE_NOTE" ? "Nota de voz verificada y guardada en cola IP" : "Adjunto verificado y guardado en cola IP");
+  toast(messageKind === "VOICE_NOTE"
+    ? "Nota de voz verificada y guardada en cola IP"
+    : messageKind === "VIDEO_MESSAGE"
+      ? "Mensaje de video verificado y guardado en cola IP"
+      : "Adjunto verificado y guardado en cola IP");
   await refresh();
   return completed;
 }
@@ -4408,7 +4876,7 @@ function bytesToBase64(bytes) {
 function inferAttachmentMime(file) {
   if (file.type) return baseMimeType(file.type);
   const extension = file.name.split(".").pop()?.toLowerCase();
-  return ({ csv: "text/plain", log: "text/plain", txt: "text/plain", geojson: "application/geo+json", json: "application/geo+json", gpx: "application/gpx+xml", zip: "application/zip", webm: "audio/webm", ogg: "audio/ogg", m4a: "audio/mp4", mp4: "audio/mp4" })[extension] ?? "application/octet-stream";
+  return ({ csv: "text/plain", log: "text/plain", txt: "text/plain", geojson: "application/geo+json", json: "application/geo+json", gpx: "application/gpx+xml", zip: "application/zip", webm: "video/webm", ogg: "audio/ogg", m4a: "audio/mp4", mp4: "video/mp4" })[extension] ?? "application/octet-stream";
 }
 
 function humanizeAttachmentError(error) {
@@ -4460,31 +4928,47 @@ async function sendQuickText() {
 
 async function sendChatMessage(event) {
   event.preventDefault();
+  const formElement = event.currentTarget;
+  const submitButton = formElement.querySelector('button[type="submit"]');
   const form = new FormData(event.currentTarget);
   const text = String(form.get("text") ?? "").trim();
   if (!text) {
     toast("Escribi un mensaje antes de enviar");
     return;
   }
-  const response = await postJson("/v1/chat/messages", {
-    sender: operatorId(),
-    text,
-    conversationId: selectedConversationId,
-    idempotencyKey: createClientMessageKey(),
-    kind: "TEXT",
-    priority: form.get("priority"),
-    allowBriefFallback: form.get("allowBriefFallback") === "on"
-  });
-  if (!response.accepted) {
-    toast(response.error === "lora_brief_fallback_confirmation_required"
-      ? "LoRa requiere confirmar mensaje breve"
-      : `Mensaje rechazado: ${response.error ?? "ruta no disponible"}`);
-    return;
+  submitButton.disabled = true;
+  submitButton.textContent = "ENVIANDO";
+  setText("chat-operation-status", "PERSISTIENDO MENSAJE LOCALMENTE");
+  try {
+    const response = await postJson("/v1/chat/messages", {
+      sender: operatorId(),
+      text,
+      conversationId: selectedConversationId,
+      idempotencyKey: createClientMessageKey(),
+      kind: "TEXT",
+      priority: form.get("priority"),
+      allowBriefFallback: form.get("allowBriefFallback") === "on"
+    });
+    if (!response.accepted) {
+      const detail = response.error === "lora_brief_fallback_confirmation_required"
+        ? "LoRa requiere confirmar mensaje breve"
+        : `Mensaje rechazado: ${response.error ?? "ruta no disponible"}`;
+      setText("chat-operation-status", detail.toUpperCase());
+      toast(detail);
+      return;
+    }
+    formElement.reset();
+    clearCurrentMessageDraft();
+    setText("chat-operation-status", response.duplicate ? "DUPLICADO SUPRIMIDO" : "MENSAJE GUARDADO EN COLA LOCAL");
+    toast(response.duplicate ? "Duplicado suprimido" : "Mensaje guardado y encolado");
+    await refresh();
+  } catch (error) {
+    setText("chat-operation-status", `ERROR LOCAL: ${error.message ?? "SIN RESPUESTA"}`);
+    toast("No se pudo persistir el mensaje. El borrador se conserva.");
+  } finally {
+    submitButton.disabled = false;
+    submitButton.textContent = "Enviar";
   }
-  event.currentTarget.reset();
-  clearCurrentMessageDraft();
-  toast(response.duplicate ? "Duplicado suprimido" : "Mensaje guardado y encolado");
-  await refresh();
 }
 
 function createClientMessageKey() {
@@ -5164,6 +5648,7 @@ function clearSession() {
   releaseVoiceNoteResources();
   voiceNoteState.operationId += 1;
   voiceNoteState.state = "IDLE";
+  resetVideoMessageState();
   currentSession = null;
   csrfToken = "";
   state = {};
@@ -5171,6 +5656,8 @@ function clearSession() {
   serverMapDiagnostics = null;
   offlineMap.destroy();
   planOfflineMap.destroy();
+  configOfflineMap.destroy();
+  sosOfflineMap.destroy();
   if (locationState.watchId != null && navigator.geolocation) navigator.geolocation.clearWatch(locationState.watchId);
   clearGpsAcquisitionTimers();
   locationState.activationId += 1;
@@ -5498,14 +5985,24 @@ function showView(name) {
   if (name !== "operations") {
     saveCurrentMessageDraft();
     releasePttFloor({ reason: "view_changed", silent: true });
-    if (voiceNoteState.state === "RECORDING") stopVoiceNoteRecording({ send: true, reason: "view_changed" });
+    if (voiceNoteState.state !== "IDLE") discardVoiceNote();
+    if (videoMessageState.state !== "IDLE") discardVideoMessage();
     document.querySelectorAll(".touch-keyboard[open]").forEach((keyboard) => {
       keyboard.removeAttribute("open");
     });
   }
   if (name === "operations") setMessagePane("timeline");
+  if (name === "overview" && currentSession) {
+    requestAnimationFrame(() => renderMapStatus());
+  }
+  if (name === "settings" && currentSession) {
+    requestAnimationFrame(() => syncConfigOfflineMap());
+  }
   if (name === "plan" && currentSession) {
     requestAnimationFrame(() => syncPlanOfflineMap());
+  }
+  if (name === "sos" && currentSession) {
+    requestAnimationFrame(() => syncSosOfflineMap());
   }
 }
 
@@ -5656,6 +6153,23 @@ function formatMissionTime(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "--";
   return date.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" });
+}
+
+function formatTime(value) {
+  return formatMissionTime(value);
+}
+
+function formatTimestamp(value) {
+  if (!value) return "--";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "--";
+  return date.toLocaleString("es-AR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit"
+  });
 }
 
 function formatMinutes(value) {
