@@ -259,7 +259,8 @@ test("GATE 13.1 keeps Android rotation unlocked and restores only safe shell con
   assert.match(manifest, /android:screenOrientation="unspecified"/);
   assert.doesNotMatch(manifest, /android:screenOrientation="(?:portrait|landscape|locked|nosensor)"/);
   assert.match(activity, /BoxWithConstraints/);
-  assert.match(activity, /maxWidth < 700\.dp/);
+  assert.match(activity, /FieldLayoutPolicy/);
+  assert.match(activity, /FieldLayoutPolicy\.resolve\(maxWidth\.value\.toInt\(\), maxHeight\.value\.toInt\(\)\)/);
   assert.match(activity, /rememberSaveable\(stateSaver = AppStateSaver\)/);
   assert.doesNotMatch(properties, /android\.defaults\.buildfeatures\.buildconfig/);
 });

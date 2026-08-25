@@ -68,11 +68,14 @@ import com.trilynk.core.model.OperationalLifecyclePolicy
 import com.trilynk.core.model.OperationalLifecycleState
 import com.trilynk.core.ui.TrilynkColors
 import com.trilynk.core.ui.TrilynkTheme
+import com.trilynk.core.maps.TacticalMapSurface
 import com.trilynk.feature.compass.CompassPremiumPane
 import com.trilynk.feature.compass.CompassSplitView
 import com.trilynk.feature.compass.FakeEntitlementProvider
 import com.trilynk.mobile.hardware.FieldHardwareBridge
 import com.trilynk.mobile.hardware.FieldHardwareSnapshot
+import com.trilynk.mobile.layout.FieldLayoutPolicy
+import com.trilynk.mobile.layout.FieldLayoutSpec
 import com.trilynk.module.audio.HardwarePermissionState
 import com.trilynk.module.location.FieldLocationStatus
 import java.time.Instant
@@ -185,6 +188,7 @@ private fun TrilynkCommandApp(
     val missionRepository: MissionRepository = remember { InMemoryMissionRepository(demoMission()) }
     var mission by remember { mutableStateOf(missionRepository.loadDraft() ?: demoMission()) }
     var compassSplit by rememberSaveable { mutableStateOf(false) }
+    var showSectionPicker by rememberSaveable { mutableStateOf(false) }
 
     val onSelectSection: (Section) -> Unit = { section ->
         state = state.copy(
@@ -193,15 +197,16 @@ private fun TrilynkCommandApp(
         )
     }
 
-    val operationalContent: @Composable (Modifier) -> Unit = { modifier ->
+    val operationalContent: @Composable (Modifier, FieldLayoutSpec) -> Unit = { modifier, layout ->
         Column(modifier = modifier) {
             TopBar(
                 title = titleFor(state.active),
                 statusLine = state.statusLine,
                 gpsStatus = hardware?.location?.status?.name ?: "INICIANDO",
+                compact = layout.compactHeader,
             )
-            HardwareStatusStrip(hardware = hardware, onRequestHardware = onRequestHardware)
-            Spacer(Modifier.height(10.dp))
+            HardwareStatusStrip(hardware = hardware, compact = layout.compactHeader, onRequestHardware = onRequestHardware)
+            Spacer(Modifier.height(if (layout.compactHeader) 4.dp else 8.dp))
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -210,6 +215,7 @@ private fun TrilynkCommandApp(
                 when (state.active) {
                     Section.Setup -> SetupScreen(
                         state = state,
+                        compact = !layout.showContextPanel,
                         onStep = { step -> state = state.copy(missionStep = step, statusLine = "Etapa $step seleccionada") },
                         onSave = {
                             missionRepository.saveDraft(mission)
@@ -239,10 +245,10 @@ private fun TrilynkCommandApp(
                                 }
                         },
                     )
-                    Section.Plan -> PlanScreen { state = state.copy(statusLine = it) }
+                    Section.Plan -> PlanScreen(compact = !layout.showContextPanel) { state = state.copy(statusLine = it) }
                     Section.Map -> if (compassSplit) {
                         CompassSplitView(
-                            mapContent = { MapScreen(onCompass = {}) },
+                            mapContent = { MapScreen(hardware = hardware, compact = true, onCompass = {}) },
                             compassContent = {
                                 val entitlementProvider = remember { FakeEntitlementProvider(enabled = true) }
                                 val operatorPosition = hardware?.location?.reading?.let {
@@ -258,22 +264,23 @@ private fun TrilynkCommandApp(
                             },
                         )
                     } else {
-                        MapScreen(onCompass = { compassSplit = true })
+                        MapScreen(hardware = hardware, compact = !layout.showContextPanel, onCompass = { compassSplit = true })
                     }
-                    Section.Messages -> MessagesScreen { state = state.copy(active = Section.Video, statusLine = "Video abierto desde Mensajes") }
-                    Section.Video -> VideoScreen()
-                    Section.Links -> LinksScreen()
-                    Section.Drones -> DronesScreen { state = state.copy(statusLine = it) }
-                    Section.Modules -> ModulesScreen { state = state.copy(statusLine = it) }
+                    Section.Messages -> MessagesScreen(compact = !layout.showContextPanel) { state = state.copy(active = Section.Video, statusLine = "Video abierto desde Mensajes") }
+                    Section.Video -> VideoScreen(compact = !layout.showContextPanel)
+                    Section.Links -> LinksScreen(compact = !layout.showContextPanel)
+                    Section.Drones -> DronesScreen(compact = !layout.showContextPanel) { state = state.copy(statusLine = it) }
+                    Section.Modules -> ModulesScreen(compact = !layout.showContextPanel) { state = state.copy(statusLine = it) }
                     Section.Sos -> SosScreen(
                         active = state.sosActive,
+                        compact = !layout.showContextPanel,
                         onStart = { state = state.copy(sosActive = true, statusLine = "SOS DEMO activo con acuses simulados") },
                         onCancel = { state = state.copy(sosActive = false, statusLine = "SOS DEMO cancelado con motivo registrado") },
                     )
                 }
             }
-            Spacer(Modifier.height(10.dp))
-            NetworkStatusBar()
+            Spacer(Modifier.height(if (layout.compactHeader) 4.dp else 8.dp))
+            NetworkStatusBar(compact = layout.compactHeader)
         }
     }
 
@@ -283,17 +290,33 @@ private fun TrilynkCommandApp(
             .background(TrilynkColors.Background)
             .padding(12.dp),
     ) {
-        if (maxWidth < 700.dp) {
+        val layout = FieldLayoutPolicy.resolve(maxWidth.value.toInt(), maxHeight.value.toInt())
+        if (!layout.showNavigationRail) {
             Column(modifier = Modifier.fillMaxSize()) {
-                CompactNavigationBar(active = state.active, sosActive = state.sosActive, onSelect = onSelectSection)
-                Spacer(Modifier.height(8.dp))
-                operationalContent(Modifier.weight(1f).fillMaxWidth())
+                if (showSectionPicker) {
+                    MobileSectionPicker(
+                        active = state.active,
+                        onSelect = {
+                            showSectionPicker = false
+                            onSelectSection(it)
+                        },
+                    )
+                    Spacer(Modifier.height(4.dp))
+                }
+                operationalContent(Modifier.weight(1f).fillMaxWidth(), layout)
+                Spacer(Modifier.height(4.dp))
+                MobilePrimaryNavigation(
+                    active = state.active,
+                    sosActive = state.sosActive,
+                    onSelect = onSelectSection,
+                    onMore = { showSectionPicker = !showSectionPicker },
+                )
             }
         } else {
             Row(modifier = Modifier.fillMaxSize()) {
                 NavigationRail(active = state.active, sosActive = state.sosActive, onSelect = onSelectSection)
                 Spacer(Modifier.width(12.dp))
-                operationalContent(Modifier.weight(1f))
+                operationalContent(Modifier.weight(1f), layout)
             }
         }
     }
@@ -331,6 +354,83 @@ private fun CompactNavigationBar(active: Section, sosActive: Boolean, onSelect: 
                 Text(section.label, maxLines = 1, fontWeight = FontWeight.Bold)
             }
         }
+    }
+}
+
+@Composable
+private fun MobilePrimaryNavigation(
+    active: Section,
+    sosActive: Boolean,
+    onSelect: (Section) -> Unit,
+    onMore: () -> Unit,
+) {
+    val primary = listOf(Section.Map, Section.Plan, Section.Messages, Section.Sos)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .background(TrilynkColors.Rail)
+            .border(1.dp, TrilynkColors.Outline)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        primary.forEach { section ->
+            MobileNavButton(
+                label = section.label,
+                selected = active == section,
+                danger = section == Section.Sos && sosActive,
+                modifier = Modifier.weight(1f),
+            ) { onSelect(section) }
+        }
+        MobileNavButton("MAS", false, false, Modifier.weight(1f), onMore)
+    }
+}
+
+@Composable
+private fun MobileSectionPicker(active: Section, onSelect: (Section) -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(TrilynkColors.Rail)
+            .border(1.dp, TrilynkColors.Primary)
+            .padding(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        listOf(
+            listOf(Section.Setup, Section.Video, Section.Links),
+            listOf(Section.Drones, Section.Modules),
+        ).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                row.forEach { section ->
+                    MobileNavButton(section.label, active == section, false, Modifier.weight(1f)) { onSelect(section) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileNavButton(
+    label: String,
+    selected: Boolean,
+    danger: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val background = when {
+        danger -> TrilynkColors.Danger
+        selected -> TrilynkColors.ActivePanel
+        else -> TrilynkColors.Surface
+    }
+    TextButton(
+        onClick = onClick,
+        modifier = modifier
+            .fillMaxHeight()
+            .background(background)
+            .border(1.dp, if (danger) TrilynkColors.Danger else if (selected) TrilynkColors.Primary else TrilynkColors.Outline),
+        colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
+    ) {
+        Text(label, maxLines = 1, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -412,31 +512,35 @@ private fun NavigationRail(active: Section, sosActive: Boolean, onSelect: (Secti
 }
 
 @Composable
-private fun TopBar(title: String, statusLine: String, gpsStatus: String) {
+private fun TopBar(title: String, statusLine: String, gpsStatus: String, compact: Boolean) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(66.dp)
+            .height(if (compact) 48.dp else 62.dp)
             .background(TrilynkColors.Rail)
             .border(1.dp, TrilynkColors.Outline)
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = if (compact) 10.dp else 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column {
+        Column(modifier = Modifier.weight(1f)) {
             Text(title, color = TrilynkColors.Primary, fontWeight = FontWeight.Black)
-            Text(statusLine, color = TrilynkColors.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!compact) {
+                Text(statusLine, color = TrilynkColors.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 10.dp), verticalAlignment = Alignment.CenterVertically) {
             StatusBadge("GPS $gpsStatus", if (gpsStatus == "LIVE") TrilynkColors.Success else TrilynkColors.Warning)
-            StatusBadge("10:24", Color.White)
-            StatusBadge("DEMO", TrilynkColors.Warning)
+            if (!compact) {
+                StatusBadge("10:24", Color.White)
+                StatusBadge("CAMPO", TrilynkColors.Primary)
+            }
         }
     }
 }
 
 @Composable
-private fun HardwareStatusStrip(hardware: FieldHardwareSnapshot?, onRequestHardware: () -> Unit) {
+private fun HardwareStatusStrip(hardware: FieldHardwareSnapshot?, compact: Boolean, onRequestHardware: () -> Unit) {
     val location = hardware?.location
     val camera = hardware?.media?.camera ?: HardwarePermissionState.REQUIRED
     val microphone = hardware?.media?.microphone ?: HardwarePermissionState.REQUIRED
@@ -445,20 +549,22 @@ private fun HardwareStatusStrip(hardware: FieldHardwareSnapshot?, onRequestHardw
             .fillMaxWidth()
             .background(TrilynkColors.Surface)
             .border(1.dp, TrilynkColors.Outline)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 8.dp, vertical = if (compact) 3.dp else 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         StatusBadge("GPS ${location?.status?.name ?: "INICIANDO"}", statusColor(location?.status))
         StatusBadge("BRUJULA ${hardware?.compass?.state?.name ?: "SIN LECTURA"}", statusColor(location?.status))
-        StatusBadge("CAMARA ${camera.name}", if (camera == HardwarePermissionState.GRANTED) TrilynkColors.Success else TrilynkColors.Warning)
-        StatusBadge("MIC ${microphone.name}", if (microphone == HardwarePermissionState.GRANTED) TrilynkColors.Success else TrilynkColors.Warning)
+        if (!compact) {
+            StatusBadge("CAMARA ${camera.name}", if (camera == HardwarePermissionState.GRANTED) TrilynkColors.Success else TrilynkColors.Warning)
+            StatusBadge("MIC ${microphone.name}", if (microphone == HardwarePermissionState.GRANTED) TrilynkColors.Success else TrilynkColors.Warning)
+        }
         Spacer(Modifier.weight(1f))
         if (location?.status == FieldLocationStatus.PERMISSION_REQUIRED ||
             camera == HardwarePermissionState.REQUIRED || microphone == HardwarePermissionState.REQUIRED
         ) {
             Button(onClick = onRequestHardware, colors = ButtonDefaults.buttonColors(containerColor = TrilynkColors.Primary)) {
-                Text("ACTIVAR HARDWARE", color = Color.Black, fontWeight = FontWeight.Bold)
+                Text(if (compact) "ACTIVAR" else "ACTIVAR HARDWARE", color = Color.Black, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -474,11 +580,41 @@ private fun statusColor(status: FieldLocationStatus?): Color = when (status) {
 @Composable
 private fun SetupScreen(
     state: AppState,
+    compact: Boolean,
     onStep: (Int) -> Unit,
     onSave: () -> Unit,
     onValidate: () -> Unit,
     onActivate: () -> Unit,
 ) {
+    if (compact) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf("DATOS", "EQUIPOS", "MAPA", "REDES", "SEGURIDAD", "REVISION").forEachIndexed { index, label ->
+                    StepButton(index + 1, label, selected = state.missionStep == index + 1) { onStep(index + 1) }
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text("IDENTIDAD DE MISION", color = TrilynkColors.Primary, fontWeight = FontWeight.Black)
+                LabeledField("Nombre", "OPERACION CONDOR 01")
+                LabeledField("Codigo", "CONDOR-01")
+                LabeledField("Tipo", "BUSQUEDA Y ASISTENCIA")
+                LabeledField("Estado", state.missionStatus)
+                Text("La cartografia se configura desde MAPA; no se muestra una miniatura ficticia.", color = TrilynkColors.Muted)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                ActionButton("GUARDAR", TrilynkColors.Surface, onSave, Modifier.weight(1f))
+                ActionButton("VALIDAR", TrilynkColors.Primary, onValidate, Modifier.weight(1f))
+                ActionButton("ACTIVAR", TrilynkColors.Success, onActivate, Modifier.weight(1f))
+            }
+        }
+        return
+    }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("DATOS", "EQUIPOS", "MAPA Y ZONA", "REDES", "SEGURIDAD", "REVISION").forEachIndexed { index, label ->
@@ -502,49 +638,182 @@ private fun SetupScreen(
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            ActionButton("GUARDAR BORRADOR", TrilynkColors.Surface, onSave)
-            ActionButton("VALIDAR MISION", TrilynkColors.Primary, onValidate)
-            ActionButton("ACTIVAR MISION", TrilynkColors.Success, onActivate)
+            ActionButton("GUARDAR BORRADOR", TrilynkColors.Surface, onSave, Modifier.weight(1f))
+            ActionButton("VALIDAR MISION", TrilynkColors.Primary, onValidate, Modifier.weight(1f))
+            ActionButton("ACTIVAR MISION", TrilynkColors.Success, onActivate, Modifier.weight(1f))
         }
     }
 }
 
 @Composable
-private fun PlanScreen(onAction: (String) -> Unit) {
-    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        TacticalMapDemo(Modifier.weight(2.2f), showRoute = true, alert = false)
-        Panel("PLAN: RUTA NORTE", Modifier.weight(1f)) {
+private fun PlanScreen(compact: Boolean, onAction: (String) -> Unit) {
+    val summary: @Composable ColumnScope.() -> Unit = {
+        Metric("Estado", "PLAN / SIN PUBLICAR", TrilynkColors.Warning)
+        Metric("Puntos verificados", "0", Color.White)
+        Metric("Origen", "LOCAL", Color.White)
+        ActionButton("GUARDAR PLAN", TrilynkColors.Primary) { onAction("Plan guardado localmente") }
+        ActionButton("PUBLICAR CoT", TrilynkColors.Surface) { onAction("CoT no configurado; publicacion bloqueada") }
+    }
+    if (compact) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            OperationalMapSurface(
+                hardware = null,
+                modeLabel = "PLAN LOCAL / SIN TELEMETRIA",
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ActionButton("AGREGAR PUNTO", TrilynkColors.Primary, { onAction("Edicion de punto preparada") }, Modifier.weight(1f))
+                ActionButton("GUARDAR", TrilynkColors.Surface, { onAction("Plan guardado localmente") }, Modifier.weight(1f))
+            }
+        }
+    } else {
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OperationalMapSurface(
+                hardware = null,
+                modeLabel = "PLAN LOCAL / SIN TELEMETRIA",
+                modifier = Modifier.weight(2.2f),
+            )
+            Panel("PLAN OPERATIVO", Modifier.weight(1f), summary)
+        }
+    }
+}
+
+@Composable
+private fun MapScreen(hardware: FieldHardwareSnapshot?, compact: Boolean, onCompass: () -> Unit = {}) {
+    if (compact) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            OperationalMapSurface(
+                hardware = hardware,
+                modeLabel = if (hardware?.location?.status == FieldLocationStatus.LIVE) "GPS FISICO" else "MAPA LOCAL / SIN FIX",
+                onCompass = onCompass,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ActionButton("CENTRAR", TrilynkColors.Primary, {}, Modifier.weight(1f))
+                ActionButton("REGISTRAR", TrilynkColors.Surface, {}, Modifier.weight(1f))
+                ActionButton("BRUJULA", TrilynkColors.Surface, onCompass, Modifier.weight(1f))
+            }
+        }
+    } else {
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OperationalMapSurface(
+                hardware = hardware,
+                modeLabel = if (hardware?.location?.status == FieldLocationStatus.LIVE) "GPS FISICO" else "MAPA LOCAL / SIN FIX",
+                onCompass = onCompass,
+                modifier = Modifier.weight(2.4f),
+            )
+            Panel("ESTADO OPERATIVO", Modifier.weight(0.9f)) {
+                Metric("GPS", hardware?.location?.status?.name ?: "INICIANDO", statusColor(hardware?.location?.status))
+                Metric("Precision", hardware?.location?.reading?.accuracyMeters?.let { "${it.toInt()} m" } ?: "--", Color.White)
+                Metric("Entidades LIVE", "0", Color.White)
+                Metric("Cartografia", "LOCAL TACTICA", TrilynkColors.Warning)
+                Text("Sin posiciones heredadas ni telemetria ficticia.", color = TrilynkColors.Muted)
+            }
+        }
+    }
+}
+
+@Composable
+private fun OperationalMapSurface(
+    hardware: FieldHardwareSnapshot?,
+    modeLabel: String,
+    modifier: Modifier,
+    onCompass: () -> Unit = {},
+) {
+    val reading = hardware?.location?.reading
+    val localPosition = if (reading != null) {
+        GeoPoint(reading.latitude, reading.longitude, reading.altitudeMeters ?: 0.0)
+    } else {
+        GeoPoint(-34.6037, -58.3816)
+    }
+    Box(modifier = modifier.border(1.dp, TrilynkColors.Outline)) {
+        TacticalMapSurface(
+            markers = emptyList(),
+            localPosition = localPosition,
+            onLongPress = {},
+            modifier = Modifier.fillMaxSize(),
+        )
+        StatusBadge(
+            modeLabel,
+            if (reading != null) TrilynkColors.Success else TrilynkColors.Warning,
+            modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(10.dp)
+                .size(58.dp)
+                .background(Color(0xDD071018), RoundedCornerShape(4.dp))
+                .border(1.dp, TrilynkColors.Primary, RoundedCornerShape(4.dp))
+                .clickable(onClick = onCompass),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("N", color = TrilynkColors.Danger, fontWeight = FontWeight.Black)
+        }
+    }
+}
+
+@Composable
+private fun LegacyPlanSummary() {
             Metric("Distancia", "8.6 km", TrilynkColors.Primary)
             Metric("Tiempo", "2 h 10 min", Color.White)
             Metric("Puntos", "5", Color.White)
             Metric("Desnivel", "420 m", Color.White)
-            Spacer(Modifier.height(12.dp))
-            ActionButton("GUARDAR PLAN", TrilynkColors.Primary) { onAction("Plan guardado localmente DEMO") }
-            ActionButton("COMPARTIR", TrilynkColors.Surface) { onAction("Compartir requiere confirmacion DEMO") }
-            ActionButton("PUBLICAR CoT", TrilynkColors.Surface) { onAction("CoT no configurado; evento simulado") }
-        }
-    }
 }
 
 @Composable
-private fun MapScreen(onCompass: () -> Unit = {}) {
-    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        TacticalMapDemo(Modifier.weight(2.4f), showRoute = true, alert = true, onCompass = onCompass)
-        Panel("RESUMEN OPERATIVO", Modifier.weight(0.9f)) {
-            Metric("Operadores", "12", TrilynkColors.Primary)
-            Metric("Alertas", "1", TrilynkColors.Warning)
-            Metric("Drones", "1", TrilynkColors.Warning)
-            Metric("Relays", "4", TrilynkColors.Success)
-            Spacer(Modifier.height(16.dp))
-            Metric("HaLow", "CONECTADO", TrilynkColors.Success)
-            Metric("LoRa", "DISPONIBLE", TrilynkColors.Warning)
-            Metric("5G", "EN LINEA", TrilynkColors.Primary)
+private fun MessagesScreen(compact: Boolean, onVideo: () -> Unit) {
+    var draft by rememberSaveable { mutableStateOf("") }
+    var localMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    val sendLocal = {
+        val message = draft.trim()
+        if (message.isNotEmpty()) {
+            localMessage = message
+            draft = ""
         }
     }
-}
-
-@Composable
-private fun MessagesScreen(onVideo: () -> Unit) {
+    if (compact) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("MISION GENERAL", color = TrilynkColors.Primary, fontWeight = FontWeight.Black)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(TrilynkColors.Surface)
+                    .border(1.dp, TrilynkColors.Outline)
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ChatBubble("Sistema", "Canal local listo. Sin confirmacion externa.", TrilynkColors.Primary)
+                localMessage?.let {
+                    ChatBubble("Operador local", it, TrilynkColors.Success)
+                    Text("GUARDADO LOCAL / SIN ACK EXTERNO", color = TrilynkColors.Warning, fontWeight = FontWeight.Bold)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    modifier = Modifier.weight(1f),
+                    label = { Text("Mensaje local") },
+                    singleLine = true,
+                )
+                Button(
+                    onClick = sendLocal,
+                    enabled = draft.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = TrilynkColors.Primary),
+                ) {
+                    Text("ENVIAR", color = Color.Black, fontWeight = FontWeight.Black)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ActionButton("VOZ PEND.", TrilynkColors.Surface, {}, Modifier.weight(1f))
+                ActionButton("VIDEO", TrilynkColors.Surface, onVideo, Modifier.weight(1f))
+                ActionButton("ARCHIVO PEND.", TrilynkColors.Surface, {}, Modifier.weight(1f))
+            }
+        }
+        return
+    }
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Panel("CONVERSACIONES", Modifier.weight(0.9f)) {
             Conversation("Equipo Alfa", "Base: punto de reunion confirmado.", true)
@@ -554,7 +823,9 @@ private fun MessagesScreen(onVideo: () -> Unit) {
         Panel("CANAL: EQUIPO ALFA", Modifier.weight(1.6f)) {
             ChatBubble("Base", "Punto de reunion confirmado.", TrilynkColors.Primary)
             ChatBubble("Bravo 2", "Recibido, llegada en 12 min.", TrilynkColors.Success)
-            OutlinedTextField(value = "", onValueChange = {}, label = { Text("Enviar mensaje DEMO") })
+            localMessage?.let { ChatBubble("Operador local", it, TrilynkColors.Success) }
+            OutlinedTextField(value = draft, onValueChange = { draft = it }, label = { Text("Mensaje local") })
+            ActionButton("GUARDAR LOCAL", TrilynkColors.Primary, sendLocal)
         }
         Panel("PTT", Modifier.weight(0.8f)) {
             BigCircle("MIC")
@@ -566,15 +837,24 @@ private fun MessagesScreen(onVideo: () -> Unit) {
 }
 
 @Composable
-private fun VideoScreen() {
+private fun VideoScreen(compact: Boolean) {
+    if (compact) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("VIDEO / SIN FUENTE FISICA", color = TrilynkColors.Warning, fontWeight = FontWeight.Black)
+            VideoPlaceholder()
+            ActionButton("SOLICITAR CAMARA", TrilynkColors.Primary) {}
+            ActionButton("ABRIR PERMISOS", TrilynkColors.Surface) {}
+        }
+        return
+    }
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Panel("VIDEO EN VIVO", Modifier.weight(2f)) {
             VideoPlaceholder()
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ActionButton("CAPTURA", TrilynkColors.Surface) {}
-                ActionButton("GRABAR", TrilynkColors.Danger) {}
-                ActionButton("AUDIO", TrilynkColors.Surface) {}
-                ActionButton("HABLAR", TrilynkColors.Surface) {}
+                ActionButton("CAPTURA", TrilynkColors.Surface, {}, Modifier.weight(1f))
+                ActionButton("GRABAR", TrilynkColors.Danger, {}, Modifier.weight(1f))
+                ActionButton("AUDIO", TrilynkColors.Surface, {}, Modifier.weight(1f))
+                ActionButton("HABLAR", TrilynkColors.Surface, {}, Modifier.weight(1f))
             }
         }
         Panel("DATOS DEL ENLACE", Modifier.weight(0.9f)) {
@@ -587,7 +867,15 @@ private fun VideoScreen() {
 }
 
 @Composable
-private fun LinksScreen() {
+private fun LinksScreen(compact: Boolean) {
+    if (compact) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            LinkCard("HaLow / IP", "NO MEDIDO", TrilynkColors.Warning, Modifier.fillMaxWidth())
+            LinkCard("LoRa", "SEÑALIZACION", TrilynkColors.Warning, Modifier.fillMaxWidth())
+            LinkCard("Backhaul", "NO CONFIGURADO", TrilynkColors.Muted, Modifier.fillMaxWidth())
+        }
+        return
+    }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             LinkCard("RED 1 - HaLow", "PRINCIPAL", TrilynkColors.Success, Modifier.weight(1f))
@@ -606,14 +894,24 @@ private fun LinksScreen() {
 }
 
 @Composable
-private fun DronesScreen(onAction: (String) -> Unit) {
+private fun DronesScreen(compact: Boolean, onAction: (String) -> Unit) {
+    if (compact) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("AIR / SIN HARDWARE AUTORIZADO", color = TrilynkColors.Warning, fontWeight = FontWeight.Black)
+            VideoPlaceholder()
+            Metric("Telemetria", "OFFLINE", TrilynkColors.Warning)
+            Metric("Comandos", "BLOQUEADOS", TrilynkColors.Danger)
+            ActionButton("DIAGNOSTICO", TrilynkColors.Surface) { onAction("Sin hardware Air autorizado") }
+        }
+        return
+    }
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Panel("DRON AIRE 01 - SIMULADO", Modifier.weight(2f)) {
             VideoPlaceholder()
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ActionButton("RTH", TrilynkColors.Warning) { onAction("RTH requiere confirmacion; SIMULADO") }
-                ActionButton("PAUSAR MISION", TrilynkColors.Primary) { onAction("Pausa de mision simulada") }
-                ActionButton("ATERRIZAR", TrilynkColors.Warning) { onAction("Aterrizaje requiere confirmacion; SIMULADO") }
+                ActionButton("RTH", TrilynkColors.Warning, { onAction("RTH requiere confirmacion; SIMULADO") }, Modifier.weight(1f))
+                ActionButton("PAUSAR", TrilynkColors.Primary, { onAction("Pausa de mision simulada") }, Modifier.weight(1f))
+                ActionButton("ATERRIZAR", TrilynkColors.Warning, { onAction("Aterrizaje requiere confirmacion; SIMULADO") }, Modifier.weight(1f))
             }
         }
         Panel("TELEMETRIA", Modifier.weight(0.8f)) {
@@ -628,7 +926,15 @@ private fun DronesScreen(onAction: (String) -> Unit) {
 }
 
 @Composable
-private fun ModulesScreen(onAction: (String) -> Unit) {
+private fun ModulesScreen(compact: Boolean, onAction: (String) -> Unit) {
+    if (compact) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            ModuleCard("CARTOGRAFIA", "INSTALADO", "Superficie local y contratos offline.", TrilynkColors.Success)
+            ModuleCard("HARDWARE DE CAMPO", "PARCIAL", "GPS y brujula; captura multimedia pendiente.", TrilynkColors.Warning)
+            ModuleCard("INTEROPERABILIDAD CoT", "NO CONFIGURADA", "Requiere central autorizado.", TrilynkColors.Warning)
+        }
+        return
+    }
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.weight(2f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             ModuleCard("CARTOGRAFIA AVANZADA", "INSTALADO", "Capas, importacion y mapas offline.", TrilynkColors.Success)
@@ -648,7 +954,20 @@ private fun ModulesScreen(onAction: (String) -> Unit) {
 }
 
 @Composable
-private fun SosScreen(active: Boolean, onStart: () -> Unit, onCancel: () -> Unit) {
+private fun SosScreen(active: Boolean, compact: Boolean, onStart: () -> Unit, onCancel: () -> Unit) {
+    if (compact) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(if (active) "SOS ACTIVO" else "EMERGENCIA / LISTA", color = if (active) TrilynkColors.Danger else Color.White, fontWeight = FontWeight.Black)
+            OperationalMapSurface(null, "UBICACION NO CONFIRMADA", Modifier.weight(1f).fillMaxWidth())
+            ActionButton(if (active) "CANCELAR CON MOTIVO" else "ACTIVAR SOS LOCAL", TrilynkColors.Danger) {
+                if (active) onCancel() else onStart()
+            }
+            if (!active) {
+                Text("No se transmite a un central hasta configurar un enlace autorizado.", color = TrilynkColors.Warning)
+            }
+        }
+        return
+    }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             modifier = Modifier
@@ -786,32 +1105,37 @@ private fun StepButton(number: Int, label: String, selected: Boolean, onClick: (
 
 @Composable
 private fun ActionButton(label: String, color: Color, onClick: () -> Unit) {
+    ActionButton(label, color, onClick, Modifier)
+}
+
+@Composable
+private fun ActionButton(label: String, color: Color, onClick: () -> Unit, modifier: Modifier) {
     Button(
         onClick = onClick,
         colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = if (color == TrilynkColors.Primary || color == TrilynkColors.Success) Color.Black else Color.White),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Text(label, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
 @Composable
-private fun NetworkStatusBar() {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        NetworkBox("HaLow", "CONECTADO", TrilynkColors.Success, Modifier.weight(1f))
-        NetworkBox("LoRa", "DISPONIBLE", TrilynkColors.Warning, Modifier.weight(1f))
-        NetworkBox("5G", "EN LINEA", TrilynkColors.Primary, Modifier.weight(1f))
+private fun NetworkStatusBar(compact: Boolean) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 10.dp)) {
+        NetworkBox("HaLow", if (compact) "--" else "NO MEDIDO", TrilynkColors.Warning, Modifier.weight(1f), compact)
+        NetworkBox("LoRa", if (compact) "--" else "NO MEDIDO", TrilynkColors.Warning, Modifier.weight(1f), compact)
+        NetworkBox("IP", if (compact) "--" else "NO MEDIDO", TrilynkColors.Primary, Modifier.weight(1f), compact)
     }
 }
 
 @Composable
-private fun NetworkBox(name: String, status: String, color: Color, modifier: Modifier) {
+private fun NetworkBox(name: String, status: String, color: Color, modifier: Modifier, compact: Boolean) {
     Row(
         modifier = modifier
-            .height(48.dp)
+            .height(if (compact) 34.dp else 44.dp)
             .background(TrilynkColors.Surface)
             .border(1.dp, color)
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = if (compact) 6.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -821,11 +1145,11 @@ private fun NetworkBox(name: String, status: String, color: Color, modifier: Mod
 }
 
 @Composable
-private fun StatusBadge(label: String, color: Color) {
+private fun StatusBadge(label: String, color: Color, modifier: Modifier = Modifier) {
     Text(
         label,
         color = color,
-        modifier = Modifier
+        modifier = modifier
             .border(1.dp, color, RoundedCornerShape(4.dp))
             .padding(horizontal = 8.dp, vertical = 4.dp),
         fontWeight = FontWeight.Bold,
