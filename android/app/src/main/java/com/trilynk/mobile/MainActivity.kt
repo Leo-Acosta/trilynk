@@ -1,6 +1,7 @@
 package com.trilynk.mobile
 
 import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
@@ -69,6 +70,9 @@ import com.trilynk.core.model.OperationalLifecycleState
 import com.trilynk.core.ui.TrilynkColors
 import com.trilynk.core.ui.TrilynkTheme
 import com.trilynk.core.maps.TacticalMapSurface
+import com.trilynk.core.maps.NativeOfflineMapSurface
+import com.trilynk.core.maps.OfflineMapRuntimeState
+import com.trilynk.core.maps.OfflineMapRuntimeStatus
 import com.trilynk.feature.compass.CompassPremiumPane
 import com.trilynk.feature.compass.CompassSplitView
 import com.trilynk.feature.compass.FakeEntitlementProvider
@@ -76,7 +80,13 @@ import com.trilynk.mobile.hardware.FieldHardwareBridge
 import com.trilynk.mobile.hardware.FieldHardwareSnapshot
 import com.trilynk.mobile.layout.FieldLayoutPolicy
 import com.trilynk.mobile.layout.FieldLayoutSpec
+import com.trilynk.mobile.media.PendingPhysicalCapture
+import com.trilynk.mobile.media.PhysicalMediaCoordinator
+import com.trilynk.mobile.media.PhysicalMediaKind
+import com.trilynk.module.audio.CapturedMedia
 import com.trilynk.module.audio.HardwarePermissionState
+import com.trilynk.module.audio.PhysicalAudioRecorder
+import com.trilynk.module.audio.PhysicalCaptureStatus
 import com.trilynk.module.location.FieldLocationStatus
 import java.time.Instant
 
@@ -84,6 +94,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var hardwareBridge: FieldHardwareBridge
     private var hardwareSnapshot by mutableStateOf<FieldHardwareSnapshot?>(null)
     private var authenticatedOperationalSession = false
+    private lateinit var mediaCoordinator: PhysicalMediaCoordinator
+    private lateinit var audioRecorder: PhysicalAudioRecorder
+    private var pendingPhoto: PendingPhysicalCapture? = null
+    private var pendingVideo: PendingPhysicalCapture? = null
+    private var physicalMediaState by mutableStateOf(PhysicalMediaUiState())
     private var lifecycleDecision: OperationalLifecycleDecision = OperationalLifecyclePolicy.evaluate(
         OperationalLifecycleInput(
             state = OperationalLifecycleState.PROCESS_RESTART,
@@ -94,23 +109,76 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         hardwareBridge = FieldHardwareBridge(this)
+        mediaCoordinator = PhysicalMediaCoordinator(this)
+        audioRecorder = PhysicalAudioRecorder(this)
         val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             hardwareBridge.refreshPermissions()
+        }
+        val photoLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+            val capture = pendingPhoto
+            val media = capture?.let { mediaCoordinator.complete(it, success) }
+            pendingPhoto = null
+            physicalMediaState = physicalMediaState.copy(
+                lastCapture = media,
+                detail = if (media != null) "Foto fisica guardada localmente" else "Captura de foto cancelada o vacia",
+            )
+        }
+        val videoLauncher = registerForActivityResult(ActivityResultContracts.CaptureVideo()) { success ->
+            val capture = pendingVideo
+            val media = capture?.let { mediaCoordinator.complete(it, success) }
+            pendingVideo = null
+            physicalMediaState = physicalMediaState.copy(
+                lastCapture = media,
+                detail = if (media != null) "Video fisico guardado localmente" else "Captura de video cancelada o vacia",
+            )
         }
         setContent {
             TrilynkTheme {
                 TrilynkCommandApp(
                     hardware = hardwareSnapshot,
+                    physicalMedia = physicalMediaState,
                     compassDataSource = remember { hardwareBridge.compassDataSource() },
                     onRequestHardware = {
                         permissionLauncher.launch(
                             arrayOf(
                                 Manifest.permission.ACCESS_FINE_LOCATION,
                                 Manifest.permission.ACCESS_COARSE_LOCATION,
-                                Manifest.permission.CAMERA,
-                                Manifest.permission.RECORD_AUDIO,
                             ),
                         )
+                    },
+                    onCapturePhoto = {
+                        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                            physicalMediaState = physicalMediaState.copy(detail = "Autorice CAMARA y vuelva a tocar captura")
+                            permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+                        } else {
+                            mediaCoordinator.prepare(PhysicalMediaKind.PHOTO).also {
+                                pendingPhoto = it
+                                photoLauncher.launch(it.uri)
+                            }
+                        }
+                    },
+                    onCaptureVideo = {
+                        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                            physicalMediaState = physicalMediaState.copy(detail = "Autorice CAMARA y vuelva a tocar video")
+                            permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+                        } else {
+                            mediaCoordinator.prepare(PhysicalMediaKind.VIDEO).also {
+                                pendingVideo = it
+                                videoLauncher.launch(it.uri)
+                            }
+                        }
+                    },
+                    onToggleAudio = {
+                        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                            physicalMediaState = physicalMediaState.copy(detail = "Autorice MICROFONO y vuelva a tocar voz")
+                            permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+                        } else if (audioRecorder.state.status == PhysicalCaptureStatus.RECORDING) {
+                            val result = audioRecorder.stop()
+                            physicalMediaState = physicalMediaState.copy(audioStatus = result.status, lastCapture = result.media, detail = result.detail)
+                        } else {
+                            val result = audioRecorder.start()
+                            physicalMediaState = physicalMediaState.copy(audioStatus = result.status, detail = result.detail)
+                        }
                     },
                 )
             }
@@ -129,6 +197,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        if (::audioRecorder.isInitialized && audioRecorder.state.status == PhysicalCaptureStatus.RECORDING) {
+            val result = audioRecorder.stop()
+            physicalMediaState = physicalMediaState.copy(audioStatus = result.status, lastCapture = result.media, detail = "Audio detenido al suspender: ${result.detail}")
+        }
         hardwareBridge.stop()
         lifecycleDecision = OperationalLifecyclePolicy.evaluate(
             OperationalLifecycleInput(
@@ -139,11 +211,22 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    override fun onDestroy() {
+        if (::audioRecorder.isInitialized) audioRecorder.close()
+        super.onDestroy()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("trilynk.lifecycle.reason", lifecycleDecision.reason)
         super.onSaveInstanceState(outState)
     }
 }
+
+private data class PhysicalMediaUiState(
+    val audioStatus: PhysicalCaptureStatus = PhysicalCaptureStatus.IDLE,
+    val lastCapture: CapturedMedia? = null,
+    val detail: String = "Sin captura fisica",
+)
 
 private enum class Section(val label: String) {
     Setup("CONFIGURACION"),
@@ -181,8 +264,12 @@ private val AppStateSaver = listSaver<AppState, Any>(
 @Composable
 private fun TrilynkCommandApp(
     hardware: FieldHardwareSnapshot?,
+    physicalMedia: PhysicalMediaUiState,
     compassDataSource: com.trilynk.feature.compass.CompassSensorDataSource,
     onRequestHardware: () -> Unit,
+    onCapturePhoto: () -> Unit,
+    onCaptureVideo: () -> Unit,
+    onToggleAudio: () -> Unit,
 ) {
     var state by rememberSaveable(stateSaver = AppStateSaver) { mutableStateOf(AppState()) }
     val missionRepository: MissionRepository = remember { InMemoryMissionRepository(demoMission()) }
@@ -266,8 +353,19 @@ private fun TrilynkCommandApp(
                     } else {
                         MapScreen(hardware = hardware, compact = !layout.showContextPanel, onCompass = { compassSplit = true })
                     }
-                    Section.Messages -> MessagesScreen(compact = !layout.showContextPanel) { state = state.copy(active = Section.Video, statusLine = "Video abierto desde Mensajes") }
-                    Section.Video -> VideoScreen(compact = !layout.showContextPanel)
+                    Section.Messages -> MessagesScreen(
+                        compact = !layout.showContextPanel,
+                        physicalMedia = physicalMedia,
+                        onToggleAudio = onToggleAudio,
+                        onVideo = { state = state.copy(active = Section.Video, statusLine = "Video fisico abierto desde Mensajes") },
+                    )
+                    Section.Video -> VideoScreen(
+                        compact = !layout.showContextPanel,
+                        physicalMedia = physicalMedia,
+                        onCapturePhoto = onCapturePhoto,
+                        onCaptureVideo = onCaptureVideo,
+                        onToggleAudio = onToggleAudio,
+                    )
                     Section.Links -> LinksScreen(compact = !layout.showContextPanel)
                     Section.Drones -> DronesScreen(compact = !layout.showContextPanel) { state = state.copy(statusLine = it) }
                     Section.Modules -> ModulesScreen(compact = !layout.showContextPanel) { state = state.copy(statusLine = it) }
@@ -720,6 +818,9 @@ private fun OperationalMapSurface(
     modifier: Modifier,
     onCompass: () -> Unit = {},
 ) {
+    var mapRuntime by remember {
+        mutableStateOf(OfflineMapRuntimeState(OfflineMapRuntimeStatus.LOADING, "Preparando cartografia offline"))
+    }
     val reading = hardware?.location?.reading
     val localPosition = if (reading != null) {
         GeoPoint(reading.latitude, reading.longitude, reading.altitudeMeters ?: 0.0)
@@ -727,15 +828,29 @@ private fun OperationalMapSurface(
         GeoPoint(-34.6037, -58.3816)
     }
     Box(modifier = modifier.border(1.dp, TrilynkColors.Outline)) {
-        TacticalMapSurface(
-            markers = emptyList(),
-            localPosition = localPosition,
-            onLongPress = {},
-            modifier = Modifier.fillMaxSize(),
-        )
+        if (mapRuntime.status == OfflineMapRuntimeStatus.ERROR || mapRuntime.status == OfflineMapRuntimeStatus.FALLBACK) {
+            TacticalMapSurface(
+                markers = emptyList(),
+                localPosition = localPosition,
+                onLongPress = {},
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            NativeOfflineMapSurface(
+                position = reading?.let { localPosition },
+                onLongPress = {},
+                onRuntimeState = { mapRuntime = it },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         StatusBadge(
-            modeLabel,
-            if (reading != null) TrilynkColors.Success else TrilynkColors.Warning,
+            when (mapRuntime.status) {
+                OfflineMapRuntimeStatus.ACTIVE -> "PMTILES NATIVO / $modeLabel"
+                OfflineMapRuntimeStatus.LOADING -> "CARGANDO PMTILES LOCAL"
+                OfflineMapRuntimeStatus.FALLBACK -> "FALLBACK TACTICO / $modeLabel"
+                OfflineMapRuntimeStatus.ERROR -> "MAPA FALLBACK / ${mapRuntime.detail.take(28)}"
+            },
+            if (mapRuntime.status == OfflineMapRuntimeStatus.ACTIVE) TrilynkColors.Success else TrilynkColors.Warning,
             modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
         )
         Box(
@@ -762,7 +877,12 @@ private fun LegacyPlanSummary() {
 }
 
 @Composable
-private fun MessagesScreen(compact: Boolean, onVideo: () -> Unit) {
+private fun MessagesScreen(
+    compact: Boolean,
+    physicalMedia: PhysicalMediaUiState,
+    onToggleAudio: () -> Unit,
+    onVideo: () -> Unit,
+) {
     var draft by rememberSaveable { mutableStateOf("") }
     var localMessage by rememberSaveable { mutableStateOf<String?>(null) }
     val sendLocal = {
@@ -807,10 +927,16 @@ private fun MessagesScreen(compact: Boolean, onVideo: () -> Unit) {
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ActionButton("VOZ PEND.", TrilynkColors.Surface, {}, Modifier.weight(1f))
+                ActionButton(
+                    if (physicalMedia.audioStatus == PhysicalCaptureStatus.RECORDING) "DETENER VOZ" else "GRABAR VOZ",
+                    if (physicalMedia.audioStatus == PhysicalCaptureStatus.RECORDING) TrilynkColors.Danger else TrilynkColors.Surface,
+                    onToggleAudio,
+                    Modifier.weight(1f),
+                )
                 ActionButton("VIDEO", TrilynkColors.Surface, onVideo, Modifier.weight(1f))
                 ActionButton("ARCHIVO PEND.", TrilynkColors.Surface, {}, Modifier.weight(1f))
             }
+            PhysicalMediaStatus(physicalMedia)
         }
         return
     }
@@ -829,21 +955,38 @@ private fun MessagesScreen(compact: Boolean, onVideo: () -> Unit) {
         }
         Panel("PTT", Modifier.weight(0.8f)) {
             BigCircle("MIC")
-            ActionButton("LLAMADA", TrilynkColors.Primary) {}
+            ActionButton(
+                if (physicalMedia.audioStatus == PhysicalCaptureStatus.RECORDING) "DETENER NOTA" else "NOTA DE VOZ",
+                if (physicalMedia.audioStatus == PhysicalCaptureStatus.RECORDING) TrilynkColors.Danger else TrilynkColors.Primary,
+                onToggleAudio,
+            )
             ActionButton("VIDEO", TrilynkColors.Surface, onVideo)
             Text("LoRa: solo texto, posicion y SOS", color = TrilynkColors.Warning)
+            PhysicalMediaStatus(physicalMedia)
         }
     }
 }
 
 @Composable
-private fun VideoScreen(compact: Boolean) {
+private fun VideoScreen(
+    compact: Boolean,
+    physicalMedia: PhysicalMediaUiState,
+    onCapturePhoto: () -> Unit,
+    onCaptureVideo: () -> Unit,
+    onToggleAudio: () -> Unit,
+) {
     if (compact) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("VIDEO / SIN FUENTE FISICA", color = TrilynkColors.Warning, fontWeight = FontWeight.Black)
             VideoPlaceholder()
-            ActionButton("SOLICITAR CAMARA", TrilynkColors.Primary) {}
-            ActionButton("ABRIR PERMISOS", TrilynkColors.Surface) {}
+            ActionButton("CAPTURAR FOTO FISICA", TrilynkColors.Primary, onCapturePhoto)
+            ActionButton("GRABAR VIDEO FISICO", TrilynkColors.Danger, onCaptureVideo)
+            ActionButton(
+                if (physicalMedia.audioStatus == PhysicalCaptureStatus.RECORDING) "DETENER AUDIO" else "GRABAR AUDIO",
+                TrilynkColors.Surface,
+                onToggleAudio,
+            )
+            PhysicalMediaStatus(physicalMedia)
         }
         return
     }
@@ -851,17 +994,40 @@ private fun VideoScreen(compact: Boolean) {
         Panel("VIDEO EN VIVO", Modifier.weight(2f)) {
             VideoPlaceholder()
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ActionButton("CAPTURA", TrilynkColors.Surface, {}, Modifier.weight(1f))
-                ActionButton("GRABAR", TrilynkColors.Danger, {}, Modifier.weight(1f))
-                ActionButton("AUDIO", TrilynkColors.Surface, {}, Modifier.weight(1f))
-                ActionButton("HABLAR", TrilynkColors.Surface, {}, Modifier.weight(1f))
+                ActionButton("FOTO", TrilynkColors.Surface, onCapturePhoto, Modifier.weight(1f))
+                ActionButton("VIDEO", TrilynkColors.Danger, onCaptureVideo, Modifier.weight(1f))
+                ActionButton(
+                    if (physicalMedia.audioStatus == PhysicalCaptureStatus.RECORDING) "STOP AUDIO" else "AUDIO",
+                    TrilynkColors.Surface,
+                    onToggleAudio,
+                    Modifier.weight(1f),
+                )
             }
+            PhysicalMediaStatus(physicalMedia)
         }
         Panel("DATOS DEL ENLACE", Modifier.weight(0.9f)) {
-            Metric("Ruta activa", "HaLow", TrilynkColors.Success)
-            Metric("Bitrate", "4.8 Mbps DEMO", TrilynkColors.Success)
-            Metric("Latencia", "62 ms DEMO", TrilynkColors.Success)
+            Metric("Fuente", "CAMARA DEL SISTEMA", TrilynkColors.Primary)
+            Metric("Envio", "LOCAL / NO ENVIADO", TrilynkColors.Warning)
+            Metric("Integridad", physicalMedia.lastCapture?.sha256?.take(12) ?: "--", Color.White)
             Metric("LoRa", "SIN AUDIO NI VIDEO", TrilynkColors.Warning)
+        }
+    }
+}
+
+@Composable
+private fun PhysicalMediaStatus(state: PhysicalMediaUiState) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF07141D))
+            .border(1.dp, TrilynkColors.Outline)
+            .padding(7.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(state.detail, color = if (state.audioStatus == PhysicalCaptureStatus.ERROR) TrilynkColors.Danger else TrilynkColors.Primary, fontWeight = FontWeight.Bold)
+        state.lastCapture?.let { media ->
+            Text("${media.mimeType} / ${media.sizeBytes / 1024} KiB / SHA-256 ${media.sha256.take(12)}", color = TrilynkColors.Muted)
+            Text("CAPTURA FISICA LOCAL / AUN NO ENVIADA", color = TrilynkColors.Warning, fontWeight = FontWeight.Bold)
         }
     }
 }
