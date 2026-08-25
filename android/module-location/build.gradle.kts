@@ -11,4 +11,6 @@ android {
 
 dependencies {
     implementation(project(":core-model"))
+    implementation(libs.androidx.core.ktx)
+    testImplementation(libs.junit)
 }

@@ -69,6 +69,8 @@ dependencies {
     implementation(project(":core-maps"))
     implementation(project(":module-markers"))
     implementation(project(":module-connectivity"))
+    implementation(project(":module-location"))
+    implementation(project(":module-audio"))
     implementation(project(":feature-compass"))
 
     implementation(platform(libs.androidx.compose.bom))

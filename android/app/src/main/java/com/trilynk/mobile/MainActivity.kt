@@ -1,7 +1,9 @@
 package com.trilynk.mobile
 
+import android.Manifest
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -68,11 +70,16 @@ import com.trilynk.core.ui.TrilynkColors
 import com.trilynk.core.ui.TrilynkTheme
 import com.trilynk.feature.compass.CompassPremiumPane
 import com.trilynk.feature.compass.CompassSplitView
-import com.trilynk.feature.compass.DemoCompassSensorDataSource
 import com.trilynk.feature.compass.FakeEntitlementProvider
+import com.trilynk.mobile.hardware.FieldHardwareBridge
+import com.trilynk.mobile.hardware.FieldHardwareSnapshot
+import com.trilynk.module.audio.HardwarePermissionState
+import com.trilynk.module.location.FieldLocationStatus
 import java.time.Instant
 
 class MainActivity : ComponentActivity() {
+    private lateinit var hardwareBridge: FieldHardwareBridge
+    private var hardwareSnapshot by mutableStateOf<FieldHardwareSnapshot?>(null)
     private var authenticatedOperationalSession = false
     private var lifecycleDecision: OperationalLifecycleDecision = OperationalLifecyclePolicy.evaluate(
         OperationalLifecycleInput(
@@ -83,9 +90,26 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        hardwareBridge = FieldHardwareBridge(this)
+        val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            hardwareBridge.refreshPermissions()
+        }
         setContent {
             TrilynkTheme {
-                TrilynkCommandApp()
+                TrilynkCommandApp(
+                    hardware = hardwareSnapshot,
+                    compassDataSource = remember { hardwareBridge.compassDataSource() },
+                    onRequestHardware = {
+                        permissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                                Manifest.permission.CAMERA,
+                                Manifest.permission.RECORD_AUDIO,
+                            ),
+                        )
+                    },
+                )
             }
         }
     }
@@ -98,9 +122,11 @@ class MainActivity : ComponentActivity() {
                 authenticatedSession = authenticatedOperationalSession,
             ),
         )
+        hardwareBridge.start { hardwareSnapshot = it }
     }
 
     override fun onStop() {
+        hardwareBridge.stop()
         lifecycleDecision = OperationalLifecyclePolicy.evaluate(
             OperationalLifecycleInput(
                 state = OperationalLifecycleState.BACKGROUND,
@@ -150,7 +176,11 @@ private val AppStateSaver = listSaver<AppState, Any>(
 )
 
 @Composable
-private fun TrilynkCommandApp() {
+private fun TrilynkCommandApp(
+    hardware: FieldHardwareSnapshot?,
+    compassDataSource: com.trilynk.feature.compass.CompassSensorDataSource,
+    onRequestHardware: () -> Unit,
+) {
     var state by rememberSaveable(stateSaver = AppStateSaver) { mutableStateOf(AppState()) }
     val missionRepository: MissionRepository = remember { InMemoryMissionRepository(demoMission()) }
     var mission by remember { mutableStateOf(missionRepository.loadDraft() ?: demoMission()) }
@@ -165,7 +195,12 @@ private fun TrilynkCommandApp() {
 
     val operationalContent: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier = modifier) {
-            TopBar(title = titleFor(state.active), statusLine = state.statusLine)
+            TopBar(
+                title = titleFor(state.active),
+                statusLine = state.statusLine,
+                gpsStatus = hardware?.location?.status?.name ?: "INICIANDO",
+            )
+            HardwareStatusStrip(hardware = hardware, onRequestHardware = onRequestHardware)
             Spacer(Modifier.height(10.dp))
             Box(
                 modifier = Modifier
@@ -209,12 +244,14 @@ private fun TrilynkCommandApp() {
                         CompassSplitView(
                             mapContent = { MapScreen(onCompass = {}) },
                             compassContent = {
-                                val compassDataSource = remember { DemoCompassSensorDataSource() }
                                 val entitlementProvider = remember { FakeEntitlementProvider(enabled = true) }
+                                val operatorPosition = hardware?.location?.reading?.let {
+                                    GeoPoint(it.latitude, it.longitude, it.altitudeMeters ?: 0.0)
+                                }
                                 CompassPremiumPane(
                                     dataSource = compassDataSource,
                                     entitlementProvider = entitlementProvider,
-                                    operatorPosition = GeoPoint(-34.6037, -58.3816),
+                                    operatorPosition = operatorPosition,
                                     targetPosition = GeoPoint(-34.6100, -58.3900),
                                     onClose = { compassSplit = false },
                                 )
@@ -375,7 +412,7 @@ private fun NavigationRail(active: Section, sosActive: Boolean, onSelect: (Secti
 }
 
 @Composable
-private fun TopBar(title: String, statusLine: String) {
+private fun TopBar(title: String, statusLine: String, gpsStatus: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -391,11 +428,47 @@ private fun TopBar(title: String, statusLine: String) {
             Text(statusLine, color = TrilynkColors.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            StatusBadge("GPS", TrilynkColors.Muted)
+            StatusBadge("GPS $gpsStatus", if (gpsStatus == "LIVE") TrilynkColors.Success else TrilynkColors.Warning)
             StatusBadge("10:24", Color.White)
             StatusBadge("DEMO", TrilynkColors.Warning)
         }
     }
+}
+
+@Composable
+private fun HardwareStatusStrip(hardware: FieldHardwareSnapshot?, onRequestHardware: () -> Unit) {
+    val location = hardware?.location
+    val camera = hardware?.media?.camera ?: HardwarePermissionState.REQUIRED
+    val microphone = hardware?.media?.microphone ?: HardwarePermissionState.REQUIRED
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(TrilynkColors.Surface)
+            .border(1.dp, TrilynkColors.Outline)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        StatusBadge("GPS ${location?.status?.name ?: "INICIANDO"}", statusColor(location?.status))
+        StatusBadge("BRUJULA ${hardware?.compass?.state?.name ?: "SIN LECTURA"}", statusColor(location?.status))
+        StatusBadge("CAMARA ${camera.name}", if (camera == HardwarePermissionState.GRANTED) TrilynkColors.Success else TrilynkColors.Warning)
+        StatusBadge("MIC ${microphone.name}", if (microphone == HardwarePermissionState.GRANTED) TrilynkColors.Success else TrilynkColors.Warning)
+        Spacer(Modifier.weight(1f))
+        if (location?.status == FieldLocationStatus.PERMISSION_REQUIRED ||
+            camera == HardwarePermissionState.REQUIRED || microphone == HardwarePermissionState.REQUIRED
+        ) {
+            Button(onClick = onRequestHardware, colors = ButtonDefaults.buttonColors(containerColor = TrilynkColors.Primary)) {
+                Text("ACTIVAR HARDWARE", color = Color.Black, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+private fun statusColor(status: FieldLocationStatus?): Color = when (status) {
+    FieldLocationStatus.LIVE -> TrilynkColors.Success
+    FieldLocationStatus.DEGRADED, FieldLocationStatus.STALE, FieldLocationStatus.ACQUIRING -> TrilynkColors.Warning
+    FieldLocationStatus.LOST, FieldLocationStatus.ERROR, FieldLocationStatus.PROVIDER_DISABLED -> TrilynkColors.Danger
+    else -> TrilynkColors.Muted
 }
 
 @Composable
