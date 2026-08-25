@@ -39,6 +39,8 @@ const MUTATING_PATHS = [
   /^\/v1\/mission\/plan\/publish-cot$/,
   /^\/v1\/maps\/prepare$/,
   /^\/v1\/maps\/activate$/,
+  /^\/v1\/maps\/verify$/,
+  /^\/v1\/maps\/rollback$/,
   /^\/v1\/mission\/records$/,
   /^\/v1\/mission\/entities$/,
   /^\/v1\/location\/records$/,

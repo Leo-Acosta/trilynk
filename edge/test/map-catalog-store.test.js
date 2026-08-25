@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { activateMapPackage, readMapSelection, validateServerMapCatalog } from "../src/map-catalog-store.js";
+import { activateMapPackage, readMapSelection, rollbackMapPackage, validateServerMapCatalog, verifyMapPackage } from "../src/map-catalog-store.js";
 
 test("activates only a verified PMTiles package with matching size and hash", async (t) => {
   const mapsDir = await fs.mkdtemp(path.join(os.tmpdir(), "trilynk-map-catalog-"));
@@ -45,4 +45,32 @@ test("rejects package activation when archive integrity differs", async (t) => {
   await fs.writeFile(path.join(mapsDir, "bad.pmtiles"), archive);
   await fs.writeFile(path.join(mapsDir, "catalog.json"), JSON.stringify(catalog));
   await assert.rejects(() => activateMapPackage({ mapsDir, packageId: "bad" }), /map_package_hash_mismatch/);
+});
+
+test("verifies a package explicitly and rolls back to the previous verified package", async (t) => {
+  const mapsDir = await fs.mkdtemp(path.join(os.tmpdir(), "trilynk-map-catalog-rollback-"));
+  t.after(() => fs.rm(mapsDir, { recursive: true, force: true }));
+  const first = Buffer.concat([Buffer.from("PMTiles", "ascii"), Buffer.from([3]), Buffer.alloc(16, 1)]);
+  const second = Buffer.concat([Buffer.from("PMTiles", "ascii"), Buffer.from([3]), Buffer.alloc(16, 2)]);
+  const entry = (id, archive) => ({
+    id, name: id, file: `${id}.pmtiles`, format: "pmtiles",
+    bounds: [-59, -35, -58, -34], center: [-58.5, -34.5], minZoom: 0, maxZoom: 16,
+    sizeBytes: archive.length, sha256: createHash("sha256").update(archive).digest("hex"),
+    layers: [], source: "test", license: "test", generatedAt: new Date(0).toISOString(),
+    version: "1", status: "verified"
+  });
+  const catalog = { version: 1, activeId: "map-a", packages: [entry("map-a", first), entry("map-b", second)] };
+  await fs.writeFile(path.join(mapsDir, "map-a.pmtiles"), first);
+  await fs.writeFile(path.join(mapsDir, "map-b.pmtiles"), second);
+  await fs.writeFile(path.join(mapsDir, "catalog.json"), JSON.stringify(catalog));
+
+  const verified = await verifyMapPackage({ mapsDir, packageId: "map-b" });
+  assert.equal(verified.ok, true);
+  assert.equal(verified.sizeBytes, second.length);
+  await activateMapPackage({ mapsDir, packageId: "map-a" });
+  await activateMapPackage({ mapsDir, packageId: "map-b" });
+  assert.equal((await readMapSelection(mapsDir, catalog)).activeId, "map-b");
+  const rollback = await rollbackMapPackage({ mapsDir });
+  assert.equal(rollback.selection.activeId, "map-a");
+  assert.equal((await readMapSelection(mapsDir, catalog)).activeId, "map-a");
 });

@@ -123,6 +123,7 @@ export async function writeOfflineMapPreparation({ mapsDir, request }) {
   const manifest = await readManifest(manifestPath);
   const pmtilesPath = path.join(resolvedMapsDir, plan.fileName);
   const hasPmtiles = await exists(pmtilesPath);
+  const storage = await storageStatus(resolvedMapsDir);
   const preparedMaps = [
     planManifestEntry(plan, hasPmtiles),
     ...(manifest.preparedMaps ?? []).filter((entry) => entry.slug !== plan.slug)
@@ -148,8 +149,21 @@ export async function writeOfflineMapPreparation({ mapsDir, request }) {
       manifestPath,
       pmtilesPath,
       pmtilesExists: hasPmtiles
-    }
+    },
+    storage
   };
+}
+
+async function storageStatus(directory) {
+  try {
+    const stat = await fs.statfs(directory);
+    return {
+      availableBytes: Number(stat.bavail) * Number(stat.bsize),
+      totalBytes: Number(stat.blocks) * Number(stat.bsize)
+    };
+  } catch {
+    return { availableBytes: null, totalBytes: null };
+  }
 }
 
 export async function listOfflineMapMetadata(mapsDir) {

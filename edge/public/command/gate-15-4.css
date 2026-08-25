@@ -42,6 +42,13 @@ body[data-shell-mode="CAMPO"] #view-overview .map-side,
 body[data-shell-mode="CAMPO"] #view-plan .plan-side,
 body[data-shell-mode="CAMPO"] #view-sos .sos-side { display: none; }
 
+/* GATE 17.1: keep contextual drawers mounted and reveal only the active view. */
+body[data-shell-mode="CAMPO"].context-open #view-overview.is-visible .map-side,
+body[data-shell-mode="CAMPO"].context-open #view-plan.is-visible .plan-side,
+body[data-shell-mode="CAMPO"].context-open #view-sos.is-visible .sos-side {
+  display: grid;
+}
+
 body[data-shell-mode="CAMPO"] #view-sos .sos-main-panel {
   height: calc(100dvh - 112px);
   min-height: 0;

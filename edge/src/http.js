@@ -30,7 +30,7 @@ import {
   verifyRecoverySnapshot
 } from "./release-readiness.js";
 import { DeploymentDrillStore } from "./deployment-drill-store.js";
-import { activateMapPackage, readMapSelection, validateServerMapCatalog } from "./map-catalog-store.js";
+import { activateMapPackage, readMapSelection, rollbackMapPackage, validateServerMapCatalog, verifyMapPackage } from "./map-catalog-store.js";
 import { communicationsDecisionKey, evaluateCommunicationsArchitecture } from "./communications-domain.js";
 import {
   createMessageIdempotencyKey,
@@ -645,6 +645,35 @@ async function route({
       sendJson(res, 200, { ok: true, package: result.entry, selectedAt: result.selection.selectedAt, auditHash: audit.hash });
     } catch (error) {
       securityAudit.record({ event: "offline_map_package_rejected", actor: auth.session.username, packageId: null, reason: error.message });
+      sendJson(res, 422, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/maps/verify") {
+    const permission = requirePermission(authService, auth.session, "mission:configure");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    try {
+      const request = JSON.parse(await readBody(req, maxBodyBytes) || "{}");
+      const result = await verifyMapPackage({ mapsDir, packageId: request.packageId });
+      const audit = securityAudit.record({ event: "offline_map_package_verified", actor: auth.session.username, packageId: result.entry.id, sha256: result.sha256 });
+      sendJson(res, 200, { ...result, auditHash: audit.hash });
+    } catch (error) {
+      securityAudit.record({ event: "offline_map_verification_failed", actor: auth.session.username, reason: error.message });
+      sendJson(res, 422, { ok: false, error: error.message });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/maps/rollback") {
+    const permission = requirePermission(authService, auth.session, "mission:configure");
+    if (!permission.ok) return sendJson(res, permission.statusCode, permission);
+    try {
+      const result = await rollbackMapPackage({ mapsDir });
+      const audit = securityAudit.record({ event: "offline_map_package_rollback", actor: auth.session.username, packageId: result.entry.id, sha256: result.selection.sha256 });
+      sendJson(res, 200, { ok: true, package: result.entry, auditHash: audit.hash });
+    } catch (error) {
+      securityAudit.record({ event: "offline_map_rollback_failed", actor: auth.session.username, reason: error.message });
       sendJson(res, 422, { ok: false, error: error.message });
     }
     return;

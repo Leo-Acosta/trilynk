@@ -8,8 +8,8 @@
     <link rel="manifest" href="/command/manifest.webmanifest">
     <title>TRILYNK Command</title>
     <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
-    <link rel="stylesheet" href="/command/styles.css?v=gate-15-4-convergence-1">
-    <link rel="stylesheet" href="/command/field-shell.css?v=gate-15-4-convergence-1">
+    <link rel="stylesheet" href="/command/styles.css?v=gate-17-1-map-first-3">
+    <link rel="stylesheet" href="/command/field-shell.css?v=gate-17-1-map-first-3">
   </head>
   <body>
     <div class="shell">
@@ -241,16 +241,58 @@
                     <button class="tool-button" id="map-auto-package" type="button">Cambiar paquete</button>
                   </div>
                 </div>
-                <label class="map-package-selector">Paquete cartografico
-                  <select id="map-package-select" aria-label="Paquete cartografico offline"></select>
-                </label>
-                <div class="gps-map-status map-prep-status">
-                  <span>Preparacion</span>
-                  <strong id="map-prepared-name">SIN ZONA</strong>
-                  <small id="map-prepared-estimate">Defina zona antes de descargar PMTiles.</small>
-                </div>
-                <div class="map-layer-list" id="map-layer-list"></div>
-                <button class="tool-button map-prepare-button" id="map-prepare-current" type="button">Preparar zona actual</button>
+                <details class="map-manager" id="map-manager">
+                  <summary>GESTOR CARTOGRAFICO <span class="badge" id="map-manager-state">PENDIENTE</span></summary>
+                  <div class="map-manager-body">
+                    <label class="map-package-selector">Paquete cartografico
+                      <select id="map-package-select" aria-label="Paquete cartografico offline"></select>
+                    </label>
+                    <div class="map-package-detail" id="map-package-detail" aria-live="polite">Seleccione un paquete verificado.</div>
+                    <div class="map-manager-actions">
+                      <button class="tool-button" id="map-package-verify" type="button">Verificar</button>
+                      <button class="tool-button primary" id="map-package-activate" type="button">Activar</button>
+                      <button class="tool-button" id="map-package-rollback" type="button">Restaurar anterior</button>
+                    </div>
+                    <fieldset class="map-zone-builder">
+                      <legend>Zona offline</legend>
+                      <label>Metodo
+                        <select id="map-zone-mode">
+                          <option value="VIEW">Vista actual</option>
+                          <option value="RADIUS">Centro y radio</option>
+                          <option value="BBOX">Bounding box</option>
+                          <option value="RECTANGLE">Rectangulo</option>
+                          <option value="POLYGON">Poligono</option>
+                        </select>
+                      </label>
+                      <label>Nombre<input id="map-zone-name" value="sector-operativo-trilynk" maxlength="80"></label>
+                      <label>Radio km<input id="map-zone-radius" type="number" min="0.1" max="250" step="0.1" value="10"></label>
+                      <label class="map-zone-wide">BBox oeste,sur,este,norte<input id="map-zone-bbox" placeholder="-58.49,-34.69,-58.27,-34.51"></label>
+                      <label class="map-zone-wide">Poligono lon,lat por punto<input id="map-zone-polygon" placeholder="-58.40,-34.61; -58.37,-34.61; -58.38,-34.58"></label>
+                    </fieldset>
+                    <div class="map-manager-actions">
+                      <button class="tool-button" id="map-zone-use-view" type="button">Usar vista</button>
+                      <button class="tool-button" id="map-zone-use-gps" type="button">Usar GPS</button>
+                    </div>
+                    <div class="gps-map-status map-prep-status">
+                      <span>Preparacion</span>
+                      <strong id="map-prepared-name">SIN ZONA</strong>
+                      <small id="map-prepared-estimate">Defina zona antes de preparar PMTiles.</small>
+                      <progress id="map-preparation-progress" max="100" value="0"></progress>
+                      <span class="map-prep-metrics" aria-live="polite">
+                        <small>Datos <strong id="map-preparation-bytes">0 B / --</strong></small>
+                        <small>Teselas <strong id="map-preparation-tiles">0 / --</strong></small>
+                        <small>Tiempo <strong id="map-preparation-elapsed">0 s</strong></small>
+                        <small>Espacio <strong id="map-preparation-space">--</strong></small>
+                      </span>
+                      <small id="map-preparation-error"></small>
+                    </div>
+                    <div class="map-layer-list" id="map-layer-list"></div>
+                    <div class="map-manager-actions">
+                      <button class="tool-button primary map-prepare-button" id="map-prepare-current" type="button">Preparar zona</button>
+                      <button class="tool-button danger" id="map-preparation-cancel" type="button">Cancelar</button>
+                    </div>
+                  </div>
+                </details>
               </section>
               <section class="panel compact-panel compass-widget">
                 <div class="section-head mini-head">
@@ -1828,7 +1870,7 @@
       </form>
     </section>
 
-    <link rel="stylesheet" href="/command/gate-15-4.css?v=gate-15-4-convergence-3">
-    <script src="/command/app.js?v=gate-15-4-convergence-1" type="module"></script>
+    <link rel="stylesheet" href="/command/gate-15-4.css?v=gate-17-1-map-first-3">
+    <script src="/command/app.js?v=gate-17-1-map-first-3" type="module"></script>
   </body>
 </html>

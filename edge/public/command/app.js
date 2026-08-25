@@ -36,6 +36,14 @@ import {
 } from "./gps-domain.js";
 import { smallestVerifiedMapForPoint, validateMapCatalog, verifiedFallback } from "./map-catalog.js";
 import {
+  createMapWorkspace,
+  loadMapWorkspace,
+  MAP_PREPARATION_STATES,
+  saveMapWorkspace,
+  transitionMapPreparation,
+  workspacePreparationRequest
+} from "./map-workspace.js";
+import {
   estimateClockObservation,
   evaluatePntConfidence,
   PNT_STATUS
@@ -46,7 +54,8 @@ import {
   evaluateUpdateReadiness
 } from "./pwa-lifecycle.js";
 
-const CLIENT_BUILD = "gate-15-4-convergence-1";
+const CLIENT_BUILD = "gate-17-1-map-first-3";
+const MAP_WORKSPACE_KEY = "trilynk.map.workspace.v1";
 const ATTACHMENT_MAX_BYTES = 50 * 1024 * 1024;
 const ATTACHMENT_CHUNK_BYTES = 128 * 1024;
 const VOICE_NOTE_MAX_DURATION_MS = 60_000;
@@ -91,6 +100,8 @@ const endpoints = {
   mapsDiagnostics: "/v1/maps/diagnostics",
   mapsPrepare: "/v1/maps/prepare",
   mapsActivate: "/v1/maps/activate",
+  mapsVerify: "/v1/maps/verify",
+  mapsRollback: "/v1/maps/rollback",
   location: "/v1/location/status",
   locationRecord: "/v1/location/records",
   locationAudit: "/v1/location/audit",
@@ -122,6 +133,8 @@ let autoRefresh = true;
 let refreshTimer = null;
 let refreshInFlight = null;
 let state = {};
+let mapWorkspace = loadMapWorkspace(localStorage, MAP_WORKSPACE_KEY);
+let mapPreparationCancelled = false;
 let chatKindFilter = "";
 let chatSearchQuery = "";
 let conversationTypeFilter = "";
@@ -292,17 +305,21 @@ const offlineMap = createOfflineMapGuard({
   containerId: "offline-map-layer",
   onUserPan: suspendGpsFollowByUser,
   onEntitySelect: selectOperationalEntity,
-  onFeatureInspect: renderCartographyFeatureDetail
+  onFeatureInspect: renderCartographyFeatureDetail,
+  onViewportChange: persistSharedMapViewport
 });
 const planOfflineMap = createOfflineMapGuard({
   containerId: "plan-offline-map-layer",
-  onMapClick: addPlanWaypointFromMap
+  onMapClick: addPlanWaypointFromMap,
+  onViewportChange: persistSharedMapViewport
 });
 const configOfflineMap = createOfflineMapGuard({
-  containerId: "config-offline-map-layer"
+  containerId: "config-offline-map-layer",
+  onViewportChange: persistSharedMapViewport
 });
 const sosOfflineMap = createOfflineMapGuard({
-  containerId: "sos-offline-map-layer"
+  containerId: "sos-offline-map-layer",
+  onViewportChange: persistSharedMapViewport
 });
 const responsiveShell = createResponsiveShell({
   onMapResize: () => {
@@ -441,13 +458,22 @@ document.getElementById("gps-register-panel").addEventListener("click", register
 document.getElementById("map-zoom-in").addEventListener("click", () => offlineMap.zoomIn());
 document.getElementById("map-zoom-out").addEventListener("click", () => offlineMap.zoomOut());
 document.getElementById("map-prepare-current").addEventListener("click", prepareCurrentOfflineMap);
+document.getElementById("map-preparation-cancel").addEventListener("click", cancelMapPreparation);
+document.getElementById("map-package-verify").addEventListener("click", verifySelectedMapPackage);
+document.getElementById("map-package-activate").addEventListener("click", activateSelectedMapPackage);
+document.getElementById("map-package-rollback").addEventListener("click", rollbackMapPackage);
+document.getElementById("map-zone-use-view").addEventListener("click", useCurrentMapViewForZone);
+document.getElementById("map-zone-use-gps").addEventListener("click", useCurrentGpsForZone);
+document.getElementById("map-zone-mode").addEventListener("change", updateMapZoneForm);
 document.getElementById("map-keep-view").addEventListener("click", () => { locationState.follow = false; locationState.cameraMode = CAMERA_MODE.LIBRE; renderLocationStatus(); });
 document.getElementById("map-auto-package").addEventListener("click", selectBestMapForCurrentGps);
-document.getElementById("map-package-select").addEventListener("change", selectMapPackage);
+document.getElementById("map-package-select").addEventListener("change", renderSelectedMapPackage);
 document.getElementById("cartography-search-form").addEventListener("submit", searchCartography);
 document.getElementById("cartography-density").addEventListener("change", (event) => {
   offlineMap.setLabelDensity(event.currentTarget.value);
   planOfflineMap.setLabelDensity(event.currentTarget.value);
+  mapWorkspace = createMapWorkspace({ ...mapWorkspace, labelDensity: event.currentTarget.value });
+  persistMapWorkspace();
   renderCartographyDiagnostics();
 });
 document.querySelectorAll("[data-cartography-layer]").forEach((input) => {
@@ -455,9 +481,12 @@ document.querySelectorAll("[data-cartography-layer]").forEach((input) => {
     const group = input.dataset.cartographyLayer;
     offlineMap.setCartographyLayerVisibility(group, input.checked);
     planOfflineMap.setCartographyLayerVisibility(group, input.checked);
+    mapWorkspace = createMapWorkspace({ ...mapWorkspace, layers: { ...mapWorkspace.layers, [group]: input.checked } });
+    persistMapWorkspace();
     renderCartographyDiagnostics();
   });
 });
+initializeMapWorkspaceControls();
 document.getElementById("field-sos").addEventListener("click", () => showView("sos"));
 document.getElementById("sos-form").addEventListener("submit", sendSos);
 document.getElementById("sos-form-secondary").addEventListener("submit", sendSos);
@@ -1475,11 +1504,32 @@ function renderMapCatalog(maps) {
   if (!select) return;
   const validation = validateMapCatalog(maps.catalog);
   const packages = validation.ok ? maps.catalog.packages : [];
-  const selected = maps.selectedMapId || sessionStorage.getItem("trilynk.map.package") || maps.catalog?.activeId || "";
+  const selected = mapWorkspace.activePackageId || maps.selectedMapId || sessionStorage.getItem("trilynk.map.package") || maps.catalog?.activeId || "";
   select.innerHTML = packages.length
     ? packages.map((entry) => `<option value="${escapeHtml(entry.id)}"${entry.id === selected ? " selected" : ""}>${escapeHtml(entry.name)} / ${(entry.sizeBytes / 1024 / 1024).toFixed(1)} MB / z${entry.minZoom}-${entry.maxZoom} / ${escapeHtml(entry.status)}</option>`).join("")
     : "<option value=\"\">Catalogo no disponible</option>";
   select.disabled = packages.length === 0;
+  mapWorkspace = createMapWorkspace({ ...mapWorkspace, activePackageId: maps.catalog?.activeId || selected || null });
+  persistMapWorkspace();
+  renderSelectedMapPackage();
+  renderMapPreparationState();
+}
+
+function renderSelectedMapPackage() {
+  const select = document.getElementById("map-package-select");
+  const target = document.getElementById("map-package-detail");
+  const entry = (state.maps?.catalog?.packages ?? []).find((candidate) => candidate.id === select?.value);
+  if (!target) return;
+  if (!entry) {
+    target.textContent = "Catalogo cartografico no disponible.";
+    return;
+  }
+  const source = typeof entry.source === "string" ? entry.source : entry.source?.name ?? "--";
+  target.innerHTML = `
+    <strong>${escapeHtml(entry.name)}</strong>
+    <span>${(Number(entry.sizeBytes) / 1024 / 1024).toFixed(1)} MB · z${escapeHtml(entry.minZoom)}-${escapeHtml(entry.maxZoom)} · ${escapeHtml(entry.status)}</span>
+    <small>${escapeHtml(entry.file)} · fuente ${escapeHtml(source)} · licencia ${escapeHtml(entry.license ?? "--")}</small>
+    <small>SHA-256 ${escapeHtml(String(entry.sha256 ?? "--").slice(0, 20))}…</small>`;
 }
 
 function searchCartography(event) {
@@ -1545,8 +1595,8 @@ function activeMapBounds() {
   return selected?.bounds ? { west: selected.bounds[0], south: selected.bounds[1], east: selected.bounds[2], north: selected.bounds[3] } : null;
 }
 
-async function selectMapPackage(event) {
-  const id = event.currentTarget.value;
+async function activateSelectedMapPackage() {
+  const id = document.getElementById("map-package-select")?.value;
   if (!id) return toast("Paquete no disponible");
   const result = await postJson(endpoints.mapsActivate, { packageId: id });
   if (!result.ok) {
@@ -1555,7 +1605,27 @@ async function selectMapPackage(event) {
     return;
   }
   sessionStorage.setItem("trilynk.map.package", id);
+  mapWorkspace = createMapWorkspace({ ...mapWorkspace, activePackageId: id });
+  persistMapWorkspace();
   toast(`Paquete activo: ${result.package.name}`);
+  await refresh();
+}
+
+async function verifySelectedMapPackage() {
+  const packageId = document.getElementById("map-package-select")?.value;
+  if (!packageId) return toast("Paquete no disponible");
+  const result = await postJson(endpoints.mapsVerify, { packageId });
+  if (!result.ok) return toast(`Verificacion fallida: ${result.error ?? "integridad invalida"}`);
+  toast(`PMTiles verificado: ${result.package.name}`);
+  await refresh();
+}
+
+async function rollbackMapPackage() {
+  const result = await postJson(endpoints.mapsRollback, {});
+  if (!result.ok) return toast(`No se pudo restaurar: ${result.error ?? "sin paquete anterior"}`);
+  mapWorkspace = createMapWorkspace({ ...mapWorkspace, activePackageId: result.package.id });
+  persistMapWorkspace();
+  toast(`Mapa restaurado: ${result.package.name}`);
   await refresh();
 }
 
@@ -1565,7 +1635,8 @@ async function selectBestMapForCurrentGps() {
   if (!best) return toast("Ningun paquete verificado cubre esta ubicacion");
   const select = document.getElementById("map-package-select");
   if (select) select.value = best.id;
-  await selectMapPackage({ currentTarget: { value: best.id } });
+  renderSelectedMapPackage();
+  await activateSelectedMapPackage();
 }
 
 async function loadOfflineMapResilient(adapter, maps) {
@@ -1573,7 +1644,10 @@ async function loadOfflineMapResilient(adapter, maps) {
   for (const delayMs of MAP_RENDER_RETRY_DELAYS_MS) {
     if (delayMs > 0) await delay(delayMs);
     result = await adapter.load(maps);
-    if (result.ok) return result;
+    if (result.ok) {
+      adapter.setViewport(mapWorkspace.camera);
+      return result;
+    }
   }
   return result;
 }
@@ -5340,50 +5414,171 @@ async function auditMapEvent(event, extra = {}) {
 }
 
 async function prepareCurrentOfflineMap() {
-  const location = locationState.current ?? state.location?.latest ?? { lat: -34.6037, lon: -58.3816 };
   if (!currentSession?.permissions?.includes("mission:configure")) {
     toast("Preparar mapas requiere supervisor/admin");
     return;
   }
-  const name = window.prompt("Nombre de la zona offline", "sector-operativo-trilynk");
-  if (!name) return;
-  const radius = Number(window.prompt("Radio de cobertura en km", "10"));
-  if (!Number.isFinite(radius) || radius <= 0) {
-    toast("Radio invalido");
-    return;
+  mapPreparationCancelled = false;
+  try {
+    updateMapWorkspaceFromForm();
+    mapWorkspace = transitionMapPreparation(mapWorkspace, MAP_PREPARATION_STATES.CALCULANDO, { startedAt: new Date().toISOString() });
+    renderMapPreparationState();
+    const viewport = offlineMap.getViewport();
+    const request = workspacePreparationRequest(mapWorkspace, viewport?.bbox ?? null);
+    request.name = document.getElementById("map-zone-name")?.value?.trim() || request.name;
+    request.minZoom = 6;
+    request.maxZoom = 14;
+    request.layers = Array.from(new Set([
+      ...request.layers,
+      "base", "mission_boundaries", "waypoints", "coverage_zones", "hazards",
+      "sos", "gps_records", "mission_route", "operator_position"
+    ]));
+    if (mapPreparationCancelled) return;
+    mapWorkspace = transitionMapPreparation(mapWorkspace, MAP_PREPARATION_STATES.PREPARANDO);
+    renderMapPreparationState();
+    const response = await postJson(endpoints.mapsPrepare, request);
+    if (mapPreparationCancelled) return;
+    if (!response.ok) throw new Error(response.error ?? "map_prepare_failed");
+    mapWorkspace = transitionMapPreparation(mapWorkspace, MAP_PREPARATION_STATES.VERIFICANDO);
+    renderMapPreparationState();
+    const estimate = response.plan?.estimated;
+    const totalBytes = estimateWeightUpperBytes(estimate?.weightRangeMb);
+    const totalTiles = Number(estimate?.approximateTileCount ?? 0);
+    const isReady = response.files?.pmtilesExists === true;
+    mapWorkspace = transitionMapPreparation(
+      mapWorkspace,
+      isReady ? MAP_PREPARATION_STATES.LISTO : MAP_PREPARATION_STATES.PREPARANDO,
+      {
+        progress: isReady ? 100 : 45,
+        bytesProcessed: isReady ? totalBytes : 0,
+        totalBytes,
+        tilesProcessed: isReady ? totalTiles : 0,
+        totalTiles,
+        availableBytes: response.storage?.availableBytes ?? null,
+        error: isReady ? null : "Plan preparado. Falta importar o generar el PMTiles autorizado; el mapa activo no cambio."
+      }
+    );
+    renderMapPreparationState(estimate);
+    toast(isReady
+      ? `PMTiles detectado: ${response.plan.fileName}. Verifique el paquete antes de activarlo.`
+      : `Plan creado para ${response.plan.fileName}; falta el archivo PMTiles y no se modifico el mapa activo.`);
+    await refresh();
+  } catch (error) {
+    mapWorkspace = transitionMapPreparation(mapWorkspace, MAP_PREPARATION_STATES.ERROR, { error: error.message });
+    renderMapPreparationState();
+    toast(`Mapa offline rechazado: ${error.message}`);
   }
-  const response = await postJson(endpoints.mapsPrepare, {
-    name,
-    center: {
-      lat: location.lat,
-      lon: location.lon
-    },
-    radiusKm: radius,
-    minZoom: 6,
-    maxZoom: 14,
-    layers: [
-      "base",
-      "roads",
-      "water",
-      "buildings",
-      "poi",
-      "boundaries",
-      "mission_boundaries",
-      "waypoints",
-      "coverage_zones",
-      "hazards",
-      "sos",
-      "gps_records",
-      "mission_route",
-      "operator_position"
-    ]
+}
+
+function cancelMapPreparation() {
+  mapPreparationCancelled = true;
+  mapWorkspace = transitionMapPreparation(mapWorkspace, MAP_PREPARATION_STATES.CANCELADO);
+  renderMapPreparationState();
+  toast("Preparacion cancelada; el mapa activo no fue modificado");
+}
+
+function updateMapZoneForm() {
+  const mode = document.getElementById("map-zone-mode")?.value ?? "VIEW";
+  document.getElementById("map-zone-radius")?.closest("label")?.classList.toggle("is-hidden", mode !== "RADIUS");
+  document.getElementById("map-zone-bbox")?.closest("label")?.classList.toggle("is-hidden", !["BBOX", "RECTANGLE"].includes(mode));
+  document.getElementById("map-zone-polygon")?.closest("label")?.classList.toggle("is-hidden", mode !== "POLYGON");
+}
+
+function updateMapWorkspaceFromForm() {
+  const mode = document.getElementById("map-zone-mode")?.value ?? "VIEW";
+  const radiusKm = Number(document.getElementById("map-zone-radius")?.value ?? 10);
+  const bbox = parseCoordinateSeries(document.getElementById("map-zone-bbox")?.value, 4);
+  const polygon = parsePolygon(document.getElementById("map-zone-polygon")?.value);
+  mapWorkspace = createMapWorkspace({
+    ...mapWorkspace,
+    zone: { ...mapWorkspace.zone, mode, radiusKm, bbox, polygon }
   });
-  if (!response.ok) {
-    toast(`Mapa offline rechazado: ${response.error}`);
-    return;
-  }
-  toast(`Zona preparada: ${response.plan.fileName}. Falta generar/colocar PMTiles.`);
-  await refresh();
+  persistMapWorkspace();
+}
+
+function useCurrentMapViewForZone() {
+  const viewport = offlineMap.getViewport();
+  if (!viewport?.bbox) return toast("Abra el mapa real antes de capturar la vista");
+  document.getElementById("map-zone-mode").value = "VIEW";
+  document.getElementById("map-zone-bbox").value = viewport.bbox.map((value) => Number(value).toFixed(6)).join(",");
+  mapWorkspace = createMapWorkspace({ ...mapWorkspace, camera: viewport, zone: { ...mapWorkspace.zone, mode: "VIEW", bbox: viewport.bbox } });
+  persistMapWorkspace();
+  updateMapZoneForm();
+  toast("Vista cartografica capturada");
+}
+
+function useCurrentGpsForZone() {
+  const location = locationState.current ?? state.location?.latest;
+  if (!location || !Number.isFinite(Number(location.lat)) || !Number.isFinite(Number(location.lon))) return toast("GPS sin posicion valida");
+  document.getElementById("map-zone-mode").value = "RADIUS";
+  mapWorkspace = createMapWorkspace({ ...mapWorkspace, zone: { ...mapWorkspace.zone, mode: "RADIUS", center: { lat: Number(location.lat), lon: Number(location.lon) } } });
+  persistMapWorkspace();
+  updateMapZoneForm();
+  toast("Centro GPS aplicado a la zona");
+}
+
+function renderMapPreparationState(estimate = null) {
+  persistMapWorkspace();
+  const preparation = mapWorkspace.preparation;
+  const activeOfflineMap = Boolean(state.maps?.offlineReady && state.maps?.activeMap?.type === "PMTILES");
+  const managerState = preparation.state === "PENDIENTE" && activeOfflineMap ? "MAPA ACTIVO" : preparation.state;
+  setText("map-manager-state", managerState);
+  const badge = document.getElementById("map-manager-state");
+  if (badge) badge.className = `badge ${activeOfflineMap || preparation.state === "LISTO" ? "ok" : preparation.state === "ERROR" ? "danger" : "warn"}`;
+  const progress = document.getElementById("map-preparation-progress");
+  if (progress) progress.value = preparation.progress;
+  setText("map-preparation-bytes", `${formatBytes(preparation.bytesProcessed)} / ${preparation.totalBytes ? formatBytes(preparation.totalBytes) : "--"}`);
+  setText("map-preparation-tiles", `${preparation.tilesProcessed} / ${preparation.totalTiles || "--"}`);
+  const elapsedMs = preparation.startedAt ? Math.max(0, Date.now() - Date.parse(preparation.startedAt)) : 0;
+  setText("map-preparation-elapsed", formatDurationShort(elapsedMs));
+  setText("map-preparation-space", preparation.availableBytes == null ? "--" : formatBytes(preparation.availableBytes));
+  setText("map-preparation-error", preparation.error ?? "");
+  if (estimate) setText("map-prepared-estimate", `${estimate.areaKm2} km2 / ${estimate.weightRangeMb} / riesgo ${estimate.riskLevel}`);
+}
+
+function initializeMapWorkspaceControls() {
+  document.getElementById("map-zone-mode").value = mapWorkspace.zone.mode;
+  document.getElementById("map-zone-radius").value = String(mapWorkspace.zone.radiusKm);
+  document.getElementById("map-zone-bbox").value = mapWorkspace.zone.bbox?.join(",") ?? "";
+  document.getElementById("map-zone-polygon").value = mapWorkspace.zone.polygon.map((point) => point.join(",")).join("; ");
+  document.getElementById("cartography-density").value = mapWorkspace.labelDensity;
+  document.querySelectorAll("[data-cartography-layer]").forEach((input) => {
+    const persisted = mapWorkspace.layers[input.dataset.cartographyLayer];
+    if (typeof persisted === "boolean") input.checked = persisted;
+  });
+  updateMapZoneForm();
+  renderMapPreparationState();
+}
+
+function persistMapWorkspace() {
+  saveMapWorkspace(localStorage, MAP_WORKSPACE_KEY, mapWorkspace);
+}
+
+function persistSharedMapViewport(viewport) {
+  if (!viewport?.center) return;
+  mapWorkspace = createMapWorkspace({ ...mapWorkspace, camera: viewport });
+  persistMapWorkspace();
+}
+
+function parseCoordinateSeries(value, count) {
+  const values = String(value ?? "").split(",").map((item) => Number(item.trim()));
+  return values.length === count && values.every(Number.isFinite) ? values : null;
+}
+
+function parsePolygon(value) {
+  const points = String(value ?? "").split(";").map((pair) => parseCoordinateSeries(pair, 2)).filter(Boolean);
+  return points.length >= 3 ? points : [];
+}
+
+function estimateWeightUpperBytes(weightRange) {
+  const values = String(weightRange ?? "").match(/[\d.]+/g)?.map(Number).filter(Number.isFinite) ?? [];
+  return values.length ? Math.round(Math.max(...values) * 1024 * 1024) : 0;
+}
+
+function formatDurationShort(milliseconds) {
+  const seconds = Math.floor(Math.max(0, Number(milliseconds) || 0) / 1000);
+  if (seconds < 60) return `${seconds} s`;
+  return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 }
 
 async function moveAir(event) {
@@ -5525,7 +5720,7 @@ function setLoginStatus(message) {
   if (target) target.textContent = message;
 }
 
-function createOfflineMapGuard({ containerId = "offline-map-layer", onMapClick = null, onUserPan = null, onEntitySelect = null, onFeatureInspect = null } = {}) {
+function createOfflineMapGuard({ containerId = "offline-map-layer", onMapClick = null, onUserPan = null, onEntitySelect = null, onFeatureInspect = null, onViewportChange = null } = {}) {
   let runtime = null;
   let importFailure = "";
   let importAttempt = 0;
@@ -5545,7 +5740,8 @@ function createOfflineMapGuard({ containerId = "offline-map-layer", onMapClick =
           onMapClick,
           onUserPan,
           onEntitySelect,
-          onFeatureInspect
+          onFeatureInspect,
+          onViewportChange
         });
         importFailure = "";
         lastImportFailureAt = 0;
@@ -5602,6 +5798,12 @@ function createOfflineMapGuard({ containerId = "offline-map-layer", onMapClick =
     },
     focusSearchResult(result) {
       return runtime?.focusSearchResult(result) ?? false;
+    },
+    getViewport() {
+      return runtime?.getViewport() ?? null;
+    },
+    setViewport(viewport) {
+      return runtime?.setViewport(viewport) ?? false;
     },
     isActive() {
       return runtime?.isActive() ?? false;

@@ -1031,6 +1031,159 @@ select {
   font-size: 11px;
 }
 
+.map-manager {
+  margin-top: 8px;
+  border: 1px solid var(--line);
+  background: #081119;
+}
+
+.map-manager > summary {
+  display: flex;
+  min-height: 42px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  color: var(--cyan);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 900;
+  list-style: none;
+}
+
+.map-manager > summary::-webkit-details-marker { display: none; }
+.map-manager > summary::before { content: "+"; margin-right: 7px; color: var(--muted); }
+.map-manager[open] > summary::before { content: "-"; }
+
+.map-manager-body {
+  display: grid;
+  gap: 8px;
+  padding: 0 9px 9px;
+  border-top: 1px solid var(--line);
+}
+
+.map-package-detail {
+  display: grid;
+  gap: 3px;
+  padding: 8px;
+  border: 1px solid rgba(52, 67, 77, 0.86);
+  background: #050d14;
+  overflow-wrap: anywhere;
+}
+
+.map-package-detail span,
+.map-package-detail small { color: var(--muted); }
+
+.map-manager-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.map-zone-builder {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid rgba(52, 67, 77, 0.86);
+}
+
+.map-zone-builder legend {
+  padding: 0 5px;
+  color: var(--cyan);
+  font-size: 10px;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.map-zone-builder label { display: grid; gap: 4px; color: var(--muted); font-size: 10px; }
+.map-zone-builder input,
+.map-zone-builder select { min-width: 0; min-height: 38px; }
+.map-zone-wide { grid-column: 1 / -1; }
+.map-prep-status progress { width: 100%; height: 7px; accent-color: var(--cyan); }
+.map-prep-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 10px;
+}
+.map-prep-metrics small { display: flex; justify-content: space-between; gap: 8px; }
+#map-preparation-error { color: var(--red); overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  .map-manager[open] {
+    position: fixed;
+    z-index: 80;
+    right: 8px;
+    bottom: calc(64px + env(safe-area-inset-bottom));
+    left: 8px;
+    max-height: min(72dvh, 620px);
+    overflow: auto;
+    box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.62);
+  }
+  .map-manager-actions { grid-template-columns: 1fr; }
+  .map-zone-builder { grid-template-columns: 1fr 1fr; }
+  .map-zone-wide { grid-column: 1 / -1; }
+}
+
+/* GATE 17.1: the field map owns the viewport; tools and context never shrink it. */
+@media (max-width: 1180px) {
+  body[data-shell-mode="CAMPO"] #view-overview .map-head,
+  body[data-shell-mode="CAMPO"] #view-plan .map-head {
+    flex: 0 0 auto;
+    align-items: center;
+  }
+
+  body[data-shell-mode="CAMPO"] #view-overview .map-tools,
+  body[data-shell-mode="CAMPO"] #view-plan .map-tools {
+    max-width: min(66vw, 720px);
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+  }
+
+  body[data-shell-mode="CAMPO"] #view-overview .map-tools > *,
+  body[data-shell-mode="CAMPO"] #view-plan .map-tools > * {
+    flex: 0 0 auto;
+  }
+
+  body[data-shell-mode="CAMPO"] #view-overview .map-side,
+  body[data-shell-mode="CAMPO"] #view-plan .plan-side {
+    box-shadow: -12px 0 34px rgba(0, 0, 0, 0.64);
+  }
+}
+
+@media (max-width: 560px) and (orientation: portrait) {
+  body[data-shell-mode="CAMPO"] #view-overview .map-head,
+  body[data-shell-mode="CAMPO"] #view-plan .map-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  body[data-shell-mode="CAMPO"] #view-overview .map-head > div:first-child p,
+  body[data-shell-mode="CAMPO"] #view-plan .map-head > div:first-child p {
+    display: none;
+  }
+
+  body[data-shell-mode="CAMPO"] #view-overview .map-tools,
+  body[data-shell-mode="CAMPO"] #view-plan .map-tools {
+    width: 100%;
+    max-width: none;
+    padding-bottom: 3px;
+  }
+
+  body[data-shell-mode="CAMPO"] #view-overview .map-tools .tool-button:nth-of-type(n),
+  body[data-shell-mode="CAMPO"] #view-plan .map-tools .tool-button:nth-of-type(n) {
+    display: inline-flex;
+  }
+
+  body[data-shell-mode="CAMPO"] #mission-map,
+  body[data-shell-mode="CAMPO"] #view-plan .plan-map {
+    min-height: 0;
+  }
+}
+
 .secure-state {
   display: flex;
   align-items: center;

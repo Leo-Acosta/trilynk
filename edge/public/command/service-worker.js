@@ -1,4 +1,4 @@
-const BUILD = "gate-15-4-convergence-1";
+const BUILD = "gate-17-1-map-first-3";
 const CACHE_PREFIX = "trilynk-command-";
 const CACHE = `${CACHE_PREFIX}${BUILD}`;
 const CORE_SHELL = [
@@ -14,6 +14,7 @@ const CORE_SHELL = [
   "/command/build.json",
   "/command/gps-domain.js",
   "/command/map-catalog.js",
+  "/command/map-workspace.js",
   "/command/manifest.webmanifest",
   "/command/icons/trilynk-192.png",
   "/command/icons/trilynk-512.png",

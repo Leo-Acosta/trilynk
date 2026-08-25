@@ -269,11 +269,14 @@ test("operator can inspect offline map status", async (t) => {
   await fs.rm(mapsDir, { recursive: true, force: true });
 });
 
-test("admin activates a verified catalog package with CSRF and persistent selection", async (t) => {
+test("admin verifies, activates and rolls back catalog packages with CSRF and audit", async (t) => {
   const mapsDir = await fs.mkdtemp(path.join(os.tmpdir(), "trilynk-map-activate-"));
   const archive = Buffer.concat([Buffer.from("PMTiles", "ascii"), Buffer.from([3]), Buffer.alloc(24)]);
+  const alternateArchive = Buffer.concat([Buffer.from("PMTiles", "ascii"), Buffer.from([3]), Buffer.alloc(32, 7)]);
   const sha256 = createHash("sha256").update(archive).digest("hex");
+  const alternateSha256 = createHash("sha256").update(alternateArchive).digest("hex");
   await fs.writeFile(path.join(mapsDir, "fallback.pmtiles"), archive);
+  await fs.writeFile(path.join(mapsDir, "alternate.pmtiles"), alternateArchive);
   await fs.writeFile(path.join(mapsDir, "catalog.json"), JSON.stringify({
     version: 1,
     activeId: "fallback",
@@ -295,16 +298,44 @@ test("admin activates a verified catalog package with CSRF and persistent select
       version: "1",
       status: "verified",
       fallback: true
+    }, {
+      id: "alternate",
+      name: "Alternativo verificado",
+      file: "alternate.pmtiles",
+      format: "pmtiles",
+      bounds: [-59, -35, -58, -34],
+      center: [-58.5, -34.5],
+      minZoom: 0,
+      maxZoom: 16,
+      sizeBytes: alternateArchive.length,
+      sha256: alternateSha256,
+      layers: ["base", "roads"],
+      source: "test",
+      license: "test",
+      generatedAt: new Date(0).toISOString(),
+      version: "2",
+      status: "verified",
+      fallback: false
     }]
   }));
   const securityAudit = new SecurityAuditLog();
   const { baseUrl, close } = await startAuthServer(t, {}, { mapsDir, securityAudit });
+  t.after(close);
   const admin = await loginAs(baseUrl, "admin", "admin-pass");
 
   const rejectedWithoutCsrf = await fetch(`${baseUrl}/v1/maps/activate`, {
     method: "POST",
     headers: { "content-type": "application/json", cookie: admin.cookie },
     body: JSON.stringify({ packageId: "fallback" })
+  });
+  const verified = await fetch(`${baseUrl}/v1/maps/verify`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-csrf-token": admin.csrfToken,
+      cookie: admin.cookie
+    },
+    body: JSON.stringify({ packageId: "alternate" })
   });
   const activated = await fetch(`${baseUrl}/v1/maps/activate`, {
     method: "POST",
@@ -315,17 +346,44 @@ test("admin activates a verified catalog package with CSRF and persistent select
     },
     body: JSON.stringify({ packageId: "fallback" })
   });
+  const activatedAlternate = await fetch(`${baseUrl}/v1/maps/activate`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-csrf-token": admin.csrfToken,
+      cookie: admin.cookie
+    },
+    body: JSON.stringify({ packageId: "alternate" })
+  });
+  const rolledBack = await fetch(`${baseUrl}/v1/maps/rollback`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-csrf-token": admin.csrfToken,
+      cookie: admin.cookie
+    }
+  });
   const status = await fetch(`${baseUrl}/v1/maps/status`, { headers: { cookie: admin.cookie } });
+  const verifiedBody = await verified.json();
   const activatedBody = await activated.json();
+  const activatedAlternateBody = await activatedAlternate.json();
+  const rolledBackBody = await rolledBack.json();
   const statusBody = await status.json();
 
   assert.equal(rejectedWithoutCsrf.status, 403);
+  assert.equal(verified.status, 200);
+  assert.equal(verifiedBody.sha256, alternateSha256);
   assert.equal(activated.status, 200);
   assert.equal(activatedBody.package.id, "fallback");
+  assert.equal(activatedAlternate.status, 200);
+  assert.equal(activatedAlternateBody.package.id, "alternate");
+  assert.equal(rolledBack.status, 200);
+  assert.equal(rolledBackBody.package.id, "fallback");
   assert.equal(statusBody.selectedMapId, "fallback");
   assert.equal(statusBody.selectionStatus, "persisted");
-  assert.equal(securityAudit.query({ event: "offline_map_package_activated", limit: 10 }).length, 1);
-  await close();
+  assert.equal(securityAudit.query({ event: "offline_map_package_verified", limit: 10 }).length, 1);
+  assert.equal(securityAudit.query({ event: "offline_map_package_activated", limit: 10 }).length, 2);
+  assert.equal(securityAudit.query({ event: "offline_map_package_rollback", limit: 10 }).length, 1);
   await fs.rm(mapsDir, { recursive: true, force: true });
 });
 

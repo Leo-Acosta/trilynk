@@ -19,7 +19,7 @@ const INSPECTABLE_STYLE_LAYERS = [
   "water-labels", "mission-record-points"
 ];
 
-export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMapClick = null, onUserPan = null, onEntitySelect = null, onFeatureInspect = null } = {}) {
+export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMapClick = null, onUserPan = null, onEntitySelect = null, onFeatureInspect = null, onViewportChange = null } = {}) {
   const container = document.getElementById(containerId);
   let map = null;
   let activeName = null;
@@ -593,6 +593,34 @@ export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMap
     const center = map.getCenter();
     container.dataset.center = `${center.lng.toFixed(6)},${center.lat.toFixed(6)}`;
     container.dataset.zoom = map.getZoom().toFixed(2);
+    onViewportChange?.(getViewport());
+  }
+
+  function getViewport() {
+    if (!map || !loaded) return null;
+    const center = map.getCenter();
+    const bounds = map.getBounds();
+    return {
+      center: [center.lng, center.lat],
+      zoom: map.getZoom(),
+      bearing: map.getBearing(),
+      pitch: map.getPitch(),
+      bbox: [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()]
+    };
+  }
+
+  function setViewport(viewport) {
+    if (!map || !loaded || !Array.isArray(viewport?.center) || viewport.center.length !== 2) return false;
+    const center = viewport.center.map(Number);
+    if (!center.every(Number.isFinite)) return false;
+    map.jumpTo({
+      center,
+      zoom: Number.isFinite(Number(viewport.zoom)) ? Number(viewport.zoom) : map.getZoom(),
+      bearing: Number.isFinite(Number(viewport.bearing)) ? Number(viewport.bearing) : map.getBearing(),
+      pitch: Number.isFinite(Number(viewport.pitch)) ? Number(viewport.pitch) : map.getPitch()
+    });
+    syncViewState();
+    return true;
   }
 
   return {
@@ -612,6 +640,8 @@ export function createOfflineMapRuntime({ containerId, onEvent = () => {}, onMap
     setLabelDensity,
     searchLocal,
     focusSearchResult,
+    getViewport,
+    setViewport,
     isActive,
     diagnostics,
     destroy

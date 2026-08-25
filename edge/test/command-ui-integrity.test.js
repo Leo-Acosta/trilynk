@@ -4,6 +4,7 @@ import test from "node:test";
 
 const htmlUrl = new URL("../public/command/index.html", import.meta.url);
 const appUrl = new URL("../public/command/app.js", import.meta.url);
+const buildUrl = new URL("../public/command/build.json", import.meta.url);
 
 function staticIds(html) {
   return [...html.matchAll(/\bid=["']([^"']+)["']/g)].map((match) => match[1]);
@@ -63,11 +64,14 @@ test("multimedia composer exposes review-first voice and video controls", async 
   assert.match(app, /if \(videoMessageState\.state !== "IDLE"\) discardVideoMessage\(\)/);
 });
 
-test("gate 15.4 convergence layer is loaded after legacy styles", async () => {
-  const html = await fs.readFile(htmlUrl, "utf8");
+test("visual convergence remains loaded and the current application bundle is versioned", async () => {
+  const [html, build] = await Promise.all([
+    fs.readFile(htmlUrl, "utf8"),
+    fs.readFile(buildUrl, "utf8").then(JSON.parse),
+  ]);
   const fieldShell = html.indexOf("field-shell.css");
   const convergence = html.indexOf("gate-15-4.css");
   assert.ok(fieldShell >= 0);
   assert.ok(convergence > fieldShell);
-  assert.match(html, /app\.js\?v=gate-15-4-convergence-1/);
+  assert.ok(html.includes(`app.js?v=${build.build}`));
 });
