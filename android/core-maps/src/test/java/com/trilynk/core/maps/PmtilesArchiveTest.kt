@@ -31,6 +31,7 @@ class PmtilesArchiveTest {
         assertNotNull("El PMTiles nativo debe estar empaquetado", archiveFile)
         PmtilesArchive(requireNotNull(archiveFile)).use { archive ->
             assertTrue(archive.header.minZoom in 0..archive.header.maxZoom)
+            assertEquals(PmtilesTileType.MVT, archive.header.tileType)
             val z = archive.header.maxZoom
             val n = 2.0.pow(z).toInt()
             val longitude = -58.3816
@@ -41,6 +42,28 @@ class PmtilesArchiveTest {
             assertNotNull("Debe existir un tile vectorial para Buenos Aires", tile)
             assertTrue(requireNotNull(tile).bytes.isNotEmpty())
         }
+    }
+
+    @Test
+    fun mapsEverySupportedPmtilesTileType() {
+        assertEquals(PmtilesTileType.MVT, PmtilesTileType.fromCode(1))
+        assertEquals(PmtilesTileType.PNG, PmtilesTileType.fromCode(2))
+        assertEquals(PmtilesTileType.JPEG, PmtilesTileType.fromCode(3))
+        assertEquals(PmtilesTileType.WEBP, PmtilesTileType.fromCode(4))
+        assertEquals(PmtilesTileType.UNKNOWN, PmtilesTileType.fromCode(99))
+        assertTrue(PmtilesTileType.PNG.isRaster)
+    }
+
+    @Test
+    fun buildsAStyleThatMatchesTheArchivePayload() {
+        val vectorStyle = OfflinePmtilesServer.styleJson(PmtilesTileType.MVT)
+        val imageryStyle = OfflinePmtilesServer.styleJson(PmtilesTileType.JPEG)
+
+        assertTrue(vectorStyle.contains("\"type\": \"vector\""))
+        assertTrue(vectorStyle.contains("source-layer"))
+        assertTrue(imageryStyle.contains("\"type\": \"raster\""))
+        assertTrue(imageryStyle.contains("\"id\":\"imagery\""))
+        assertTrue(!imageryStyle.contains("source-layer"))
     }
 
     @Test

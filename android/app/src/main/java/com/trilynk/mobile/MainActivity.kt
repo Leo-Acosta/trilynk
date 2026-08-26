@@ -71,6 +71,7 @@ import com.trilynk.core.ui.TrilynkColors
 import com.trilynk.core.ui.TrilynkTheme
 import com.trilynk.core.maps.TacticalMapSurface
 import com.trilynk.core.maps.NativeOfflineMapSurface
+import com.trilynk.core.maps.OfflineMapDataKind
 import com.trilynk.core.maps.OfflineMapRuntimeState
 import com.trilynk.core.maps.OfflineMapRuntimeStatus
 import com.trilynk.feature.compass.CompassPremiumPane
@@ -745,67 +746,44 @@ private fun SetupScreen(
 
 @Composable
 private fun PlanScreen(compact: Boolean, onAction: (String) -> Unit) {
-    val summary: @Composable ColumnScope.() -> Unit = {
-        Metric("Estado", "PLAN / SIN PUBLICAR", TrilynkColors.Warning)
-        Metric("Puntos verificados", "0", Color.White)
-        Metric("Origen", "LOCAL", Color.White)
-        ActionButton("GUARDAR PLAN", TrilynkColors.Primary) { onAction("Plan guardado localmente") }
-        ActionButton("PUBLICAR CoT", TrilynkColors.Surface) { onAction("CoT no configurado; publicacion bloqueada") }
-    }
-    if (compact) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            OperationalMapSurface(
-                hardware = null,
-                modeLabel = "PLAN LOCAL / SIN TELEMETRIA",
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ActionButton("AGREGAR PUNTO", TrilynkColors.Primary, { onAction("Edicion de punto preparada") }, Modifier.weight(1f))
-                ActionButton("GUARDAR", TrilynkColors.Surface, { onAction("Plan guardado localmente") }, Modifier.weight(1f))
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OperationalMapSurface(
+            hardware = null,
+            modeLabel = "PLAN LOCAL / SIN TELEMETRIA",
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ActionButton("EDICION PLAN", TrilynkColors.Primary, { onAction("Edicion de puntos PLAN aun no habilitada en el cliente Android") }, Modifier.weight(1f))
+            ActionButton("GUARDAR", TrilynkColors.Surface, { onAction("Plan guardado localmente") }, Modifier.weight(1f))
+            if (!compact) {
+                ActionButton("PUBLICAR CoT", TrilynkColors.Warning, { onAction("CoT no configurado; publicacion bloqueada") }, Modifier.weight(1f))
             }
         }
-    } else {
-        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OperationalMapSurface(
-                hardware = null,
-                modeLabel = "PLAN LOCAL / SIN TELEMETRIA",
-                modifier = Modifier.weight(2.2f),
-            )
-            Panel("PLAN OPERATIVO", Modifier.weight(1f), summary)
-        }
+        Text(
+            "PLAN LOCAL · 0 PUNTOS VERIFICADOS · CoT SIN DESTINO AUTORIZADO",
+            color = TrilynkColors.Muted,
+            fontWeight = FontWeight.Bold,
+        )
     }
 }
 
 @Composable
 private fun MapScreen(hardware: FieldHardwareSnapshot?, compact: Boolean, onCompass: () -> Unit = {}) {
-    if (compact) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            OperationalMapSurface(
-                hardware = hardware,
-                modeLabel = if (hardware?.location?.status == FieldLocationStatus.LIVE) "GPS FISICO" else "MAPA LOCAL / SIN FIX",
-                onCompass = onCompass,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ActionButton("CENTRAR", TrilynkColors.Primary, {}, Modifier.weight(1f))
-                ActionButton("REGISTRAR", TrilynkColors.Surface, {}, Modifier.weight(1f))
-                ActionButton("BRUJULA", TrilynkColors.Surface, onCompass, Modifier.weight(1f))
-            }
-        }
-    } else {
-        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OperationalMapSurface(
-                hardware = hardware,
-                modeLabel = if (hardware?.location?.status == FieldLocationStatus.LIVE) "GPS FISICO" else "MAPA LOCAL / SIN FIX",
-                onCompass = onCompass,
-                modifier = Modifier.weight(2.4f),
-            )
-            Panel("ESTADO OPERATIVO", Modifier.weight(0.9f)) {
-                Metric("GPS", hardware?.location?.status?.name ?: "INICIANDO", statusColor(hardware?.location?.status))
-                Metric("Precision", hardware?.location?.reading?.accuracyMeters?.let { "${it.toInt()} m" } ?: "--", Color.White)
-                Metric("Entidades LIVE", "0", Color.White)
-                Metric("Cartografia", "LOCAL TACTICA", TrilynkColors.Warning)
-                Text("Sin posiciones heredadas ni telemetria ficticia.", color = TrilynkColors.Muted)
+    var centerRequest by rememberSaveable { mutableStateOf(0) }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OperationalMapSurface(
+            hardware = hardware,
+            modeLabel = if (hardware?.location?.status == FieldLocationStatus.LIVE) "GPS FISICO" else "MAPA LOCAL / SIN FIX",
+            centerRequestKey = centerRequest,
+            onCompass = onCompass,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ActionButton("CENTRAR", TrilynkColors.Primary, { centerRequest += 1 }, Modifier.weight(1f))
+            ActionButton("BRUJULA", TrilynkColors.Surface, onCompass, Modifier.weight(1f))
+            if (!compact) {
+                val gpsText = hardware?.location?.reading?.accuracyMeters?.let { "GPS ${it.toInt()} m" } ?: "GPS SIN FIX"
+                StatusBadge(gpsText, statusColor(hardware?.location?.status), Modifier.weight(1f))
             }
         }
     }
@@ -816,6 +794,7 @@ private fun OperationalMapSurface(
     hardware: FieldHardwareSnapshot?,
     modeLabel: String,
     modifier: Modifier,
+    centerRequestKey: Int = 0,
     onCompass: () -> Unit = {},
 ) {
     var mapRuntime by remember {
@@ -838,6 +817,7 @@ private fun OperationalMapSurface(
         } else {
             NativeOfflineMapSurface(
                 position = reading?.let { localPosition },
+                centerRequestKey = centerRequestKey,
                 onLongPress = {},
                 onRuntimeState = { mapRuntime = it },
                 modifier = Modifier.fillMaxSize(),
@@ -845,7 +825,10 @@ private fun OperationalMapSurface(
         }
         StatusBadge(
             when (mapRuntime.status) {
-                OfflineMapRuntimeStatus.ACTIVE -> "PMTILES NATIVO / $modeLabel"
+                OfflineMapRuntimeStatus.ACTIVE -> when (mapRuntime.dataKind) {
+                    OfflineMapDataKind.IMAGERY -> "IMAGEN OFFLINE / $modeLabel"
+                    else -> "VECTORIAL OFFLINE / $modeLabel"
+                }
                 OfflineMapRuntimeStatus.LOADING -> "CARGANDO PMTILES LOCAL"
                 OfflineMapRuntimeStatus.FALLBACK -> "FALLBACK TACTICO / $modeLabel"
                 OfflineMapRuntimeStatus.ERROR -> "MAPA FALLBACK / ${mapRuntime.detail.take(28)}"
@@ -853,6 +836,17 @@ private fun OperationalMapSurface(
             if (mapRuntime.status == OfflineMapRuntimeStatus.ACTIVE) TrilynkColors.Success else TrilynkColors.Warning,
             modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
         )
+        if (mapRuntime.status == OfflineMapRuntimeStatus.ACTIVE) {
+            StatusBadge(
+                if (mapRuntime.dataKind == OfflineMapDataKind.IMAGERY) {
+                    "BASE IMAGEN"
+                } else {
+                    "BASE VECTORIAL · SATELITE NO INSTALADO"
+                },
+                if (mapRuntime.dataKind == OfflineMapDataKind.IMAGERY) TrilynkColors.Success else TrilynkColors.Warning,
+                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+            )
+        }
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)

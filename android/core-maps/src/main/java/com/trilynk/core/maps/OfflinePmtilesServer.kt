@@ -12,16 +12,20 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 enum class OfflineMapRuntimeStatus { LOADING, ACTIVE, FALLBACK, ERROR }
 
+enum class OfflineMapDataKind { VECTOR, IMAGERY }
+
 data class OfflineMapRuntimeState(
     val status: OfflineMapRuntimeStatus,
     val detail: String,
     val styleUri: String? = null,
+    val dataKind: OfflineMapDataKind? = null,
 )
 
 /** Serves a bundled PMTiles archive exclusively through Android loopback. */
 class OfflinePmtilesServer private constructor(
     private val archive: PmtilesArchive,
     private val socket: ServerSocket,
+    val sourceName: String,
 ) : AutoCloseable {
     private val running = AtomicBoolean(true)
     private val workers = Executors.newFixedThreadPool(2)
@@ -31,6 +35,11 @@ class OfflinePmtilesServer private constructor(
     }
 
     val styleUri: String = "http://127.0.0.1:${socket.localPort}/style.json"
+    val dataKind: OfflineMapDataKind = if (archive.header.tileType.isRaster) {
+        OfflineMapDataKind.IMAGERY
+    } else {
+        OfflineMapDataKind.VECTOR
+    }
 
     private fun acceptLoop() {
         while (running.get()) {
@@ -55,8 +64,8 @@ class OfflinePmtilesServer private constructor(
                 val x = match.groupValues[2].toInt()
                 val y = match.groupValues[3].toInt()
                 val tile = archive.tile(z, x, y)
-                if (tile == null) respond(client, 204, "application/vnd.mapbox-vector-tile", ByteArray(0))
-                else respond(client, 200, "application/vnd.mapbox-vector-tile", tile.bytes, tile.gzipEncoded)
+                if (tile == null) respond(client, 204, archive.header.tileType.contentType, ByteArray(0))
+                else respond(client, 200, archive.header.tileType.contentType, tile.bytes, tile.gzipEncoded)
             }
             else -> respond(client, 404, "text/plain", "not found".toByteArray())
         }
@@ -87,31 +96,69 @@ class OfflinePmtilesServer private constructor(
     }
 
     companion object {
-        private const val ASSET_PATH = "trilynk/maps/buenos-aires-argentina-10km.pmtiles"
-        private val TILE_PATH = Regex("/tiles/(\\d+)/(\\d+)/(\\d+)\\.mvt")
+        private const val ASSET_DIRECTORY = "trilynk/maps"
+        private const val VECTOR_ASSET = "buenos-aires-argentina-10km.pmtiles"
+        private const val IMAGERY_ASSET = "buenos-aires-argentina-imagery.pmtiles"
+        private val TILE_PATH = Regex("/tiles/(\\d+)/(\\d+)/(\\d+)\\.tile")
 
         fun open(context: Context): OfflinePmtilesServer {
-            val destination = File(context.filesDir, "offline-maps/buenos-aires-argentina-10km.pmtiles")
+            val packagedAssets = context.assets.list(ASSET_DIRECTORY).orEmpty().toSet()
+            val assetName = when {
+                IMAGERY_ASSET in packagedAssets -> IMAGERY_ASSET
+                VECTOR_ASSET in packagedAssets -> VECTOR_ASSET
+                else -> error("No hay un paquete PMTiles offline incluido")
+            }
+            val assetPath = "$ASSET_DIRECTORY/$assetName"
+            val destination = File(context.filesDir, "offline-maps/$assetName")
             if (!destination.exists() || destination.length() == 0L) {
                 destination.parentFile?.mkdirs()
                 val temporary = File(destination.parentFile, "${destination.name}.partial")
-                context.assets.open(ASSET_PATH).use { input -> temporary.outputStream().use(input::copyTo) }
+                context.assets.open(assetPath).use { input -> temporary.outputStream().use(input::copyTo) }
                 require(temporary.length() > 127L) { "PMTiles empaquetado vacio" }
                 check(temporary.renameTo(destination)) { "No se pudo publicar PMTiles local" }
             }
             val archive = PmtilesArchive(destination)
+            require(archive.header.tileType != PmtilesTileType.UNKNOWN) { "Tipo de tile PMTiles no compatible" }
             val socket = ServerSocket(0, 32, InetAddress.getByName("127.0.0.1"))
-            return OfflinePmtilesServer(archive, socket)
+            return OfflinePmtilesServer(archive, socket, assetName)
         }
 
-        internal fun styleJson(): String = """
+        internal fun styleJson(tileType: PmtilesTileType = PmtilesTileType.MVT): String = if (tileType.isRaster) {
+            rasterStyleJson()
+        } else {
+            vectorStyleJson()
+        }
+
+        private fun rasterStyleJson(): String = """
+            {
+              "version": 8,
+              "name": "TRILYNK Offline Imagery",
+              "sources": {
+                "trilynk": {
+                  "type": "raster",
+                  "tiles": ["http://127.0.0.1:PORT/tiles/{z}/{x}/{y}.tile"],
+                  "tileSize": 256,
+                  "minzoom": 0,
+                  "maxzoom": 18,
+                  "bounds": [-58.490738, -34.693531, -58.272462, -34.513869],
+                  "attribution": "Fuente de imagen declarada en el paquete offline"
+                }
+              },
+              "layers": [
+                {"id":"background","type":"background","paint":{"background-color":"#071018"}},
+                {"id":"imagery","type":"raster","source":"trilynk","paint":{"raster-opacity":1.0,"raster-fade-duration":0}}
+              ]
+            }
+        """.trimIndent()
+
+        private fun vectorStyleJson(): String = """
             {
               "version": 8,
               "name": "TRILYNK Offline Buenos Aires",
               "sources": {
                 "trilynk": {
                   "type": "vector",
-                  "tiles": ["http://127.0.0.1:PORT/tiles/{z}/{x}/{y}.mvt"],
+                  "tiles": ["http://127.0.0.1:PORT/tiles/{z}/{x}/{y}.tile"],
                   "minzoom": 0,
                   "maxzoom": 15,
                   "bounds": [-58.490738, -34.693531, -58.272462, -34.513869],
@@ -119,8 +166,8 @@ class OfflinePmtilesServer private constructor(
                 }
               },
               "layers": [
-                {"id":"background","type":"background","paint":{"background-color":"#071018"}},
-                {"id":"earth","type":"fill","source":"trilynk","source-layer":"earth","paint":{"fill-color":"#102019"}},
+                {"id":"background","type":"background","paint":{"background-color":"#081116"}},
+                {"id":"earth","type":"fill","source":"trilynk","source-layer":"earth","paint":{"fill-color":"#17211f"}},
                 {"id":"water","type":"fill","source":"trilynk","source-layer":"water","paint":{"fill-color":"#0b5268","fill-opacity":0.95}},
                 {"id":"landuse","type":"fill","source":"trilynk","source-layer":"landuse","paint":{"fill-color":"#1d3c2b","fill-opacity":0.72}},
                 {"id":"landcover","type":"fill","source":"trilynk","source-layer":"landcover","paint":{"fill-color":"#24482f","fill-opacity":0.45}},
@@ -134,5 +181,5 @@ class OfflinePmtilesServer private constructor(
         """.trimIndent()
     }
 
-    private fun styleJson(): String = Companion.styleJson().replace(":PORT/", ":${socket.localPort}/")
+    private fun styleJson(): String = Companion.styleJson(archive.header.tileType).replace(":PORT/", ":${socket.localPort}/")
 }

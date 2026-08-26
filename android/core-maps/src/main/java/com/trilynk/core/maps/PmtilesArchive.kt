@@ -14,9 +14,25 @@ internal data class PmtilesHeader(
     val tileDataOffset: Long,
     val internalCompression: Int,
     val tileCompression: Int,
+    val tileType: PmtilesTileType,
     val minZoom: Int,
     val maxZoom: Int,
 )
+
+internal enum class PmtilesTileType(val code: Int, val contentType: String, val isRaster: Boolean) {
+    UNKNOWN(0, "application/octet-stream", false),
+    MVT(1, "application/vnd.mapbox-vector-tile", false),
+    PNG(2, "image/png", true),
+    JPEG(3, "image/jpeg", true),
+    WEBP(4, "image/webp", true),
+    AVIF(5, "image/avif", true),
+    MLT(6, "application/vnd.mapbox-vector-tile", false),
+    ;
+
+    companion object {
+        fun fromCode(code: Int): PmtilesTileType = entries.firstOrNull { it.code == code } ?: UNKNOWN
+    }
+}
 
 internal data class PmtilesEntry(
     val tileId: Long,
@@ -65,6 +81,7 @@ internal class PmtilesArchive(private val file: File) : AutoCloseable {
             tileDataOffset = u64(56),
             internalCompression = bytes[97].toInt() and 0xff,
             tileCompression = bytes[98].toInt() and 0xff,
+            tileType = PmtilesTileType.fromCode(bytes[99].toInt() and 0xff),
             minZoom = bytes[100].toInt() and 0xff,
             maxZoom = bytes[101].toInt() and 0xff,
         )

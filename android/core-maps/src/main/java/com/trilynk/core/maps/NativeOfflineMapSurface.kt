@@ -31,6 +31,7 @@ import org.maplibre.geojson.Point
 @Composable
 fun NativeOfflineMapSurface(
     position: GeoPoint?,
+    centerRequestKey: Int = 0,
     onLongPress: (GeoPoint) -> Unit,
     onRuntimeState: (OfflineMapRuntimeState) -> Unit,
     modifier: Modifier = Modifier,
@@ -39,13 +40,25 @@ fun NativeOfflineMapSurface(
     var server by remember { mutableStateOf<OfflinePmtilesServer?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
     val mapHolder = remember { arrayOfNulls<MapView>(1) }
+    val lastCenterRequest = remember { intArrayOf(0) }
 
     LaunchedEffect(Unit) {
         onRuntimeState(OfflineMapRuntimeState(OfflineMapRuntimeStatus.LOADING, "Preparando PMTiles local"))
         runCatching { OfflinePmtilesServer.open(context.applicationContext) }
             .onSuccess {
                 server = it
-                onRuntimeState(OfflineMapRuntimeState(OfflineMapRuntimeStatus.ACTIVE, "PMTiles nativo activo", it.styleUri))
+                onRuntimeState(
+                    OfflineMapRuntimeState(
+                        OfflineMapRuntimeStatus.ACTIVE,
+                        if (it.dataKind == OfflineMapDataKind.IMAGERY) {
+                            "Imagen offline activa · ${it.sourceName}"
+                        } else {
+                            "Cartografia vectorial offline activa · ${it.sourceName}"
+                        },
+                        it.styleUri,
+                        it.dataKind,
+                    ),
+                )
             }
             .onFailure {
                 failure = it.message ?: it::class.java.simpleName
@@ -98,6 +111,13 @@ fun NativeOfflineMapSurface(
         update = { mapView ->
             mapView.getMapAsync { map ->
                 map.style?.getSourceAs<GeoJsonSource>(OPERATOR_SOURCE)?.setGeoJson(operatorFeatures(position))
+                if (centerRequestKey > lastCenterRequest[0]) {
+                    lastCenterRequest[0] = centerRequestKey
+                    map.cameraPosition = CameraPosition.Builder()
+                        .target(position?.let { LatLng(it.latitude, it.longitude) } ?: LatLng(-34.6037, -58.3816))
+                        .zoom(map.cameraPosition.zoom.coerceAtLeast(12.4))
+                        .build()
+                }
             }
         },
     )
