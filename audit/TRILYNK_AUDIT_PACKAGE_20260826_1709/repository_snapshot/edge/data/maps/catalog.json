@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "activeId": "buenos-aires-50km-v1",
+  "packages": [
+    {
+      "id": "buenos-aires-50km-v1",
+      "name": "Buenos Aires 50 km",
+      "file": "buenos-aires-argentina-50km.pmtiles",
+      "format": "pmtiles",
+      "bounds": [-58.928, -35.053, -57.835, -34.154],
+      "center": [<REDACTED_COORDINATE>, <REDACTED_COORDINATE>],
+      "minZoom": 0,
+      "maxZoom": 15,
+      "sizeBytes": 46079241,
+      "sha256": "17275a696494aaf7b7f92ff256dd1b3c4d3b47b46bf5cec21df2374125b1a53a",
+      "layers": ["base", "roads", "water", "buildings", "landuse", "places", "poi", "boundaries"],
+      "source": "Protomaps Basemap build 20260722; OpenStreetMap and Natural Earth",
+      "license": "ODbL 1.0 / source-specific notices in metadata",
+      "generatedAt": "2026-08-15T20:29:49.000Z",
+      "version": "1",
+      "status": "verified",
+      "fallback": false
+    },
+    {
+      "id": "buenos-aires-10km-v1",
+      "name": "Buenos Aires 10 km",
+      "file": "buenos-aires-argentina-10km.pmtiles",
+      "format": "pmtiles",
+      "bounds": [<REDACTED_COORDINATE>, <REDACTED_COORDINATE>, <REDACTED_COORDINATE>, <REDACTED_COORDINATE>],
+      "center": [<REDACTED_COORDINATE>, <REDACTED_COORDINATE>],
+      "minZoom": 0,
+      "maxZoom": 16,
+      "sizeBytes": 8723358,
+      "sha256": "0573f54f3829754c877b684691c25adff87aec231f7d840939249aadb6e6dde7",
+      "layers": ["base", "roads", "water", "buildings", "poi", "boundaries"],
+      "source": "Protomaps Basemap build 20260722; OpenStreetMap and Natural Earth",
+      "license": "ODbL 1.0 / source-specific notices in metadata",
+      "generatedAt": "2026-08-13T20:53:16.895Z",
+      "version": "1",
+      "status": "verified",
+      "fallback": true
+    }
+  ]
+}

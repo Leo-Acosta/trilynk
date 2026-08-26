@@ -1,5 +1,37 @@
 # Estado de build
 
+## Estado actual - GATE 18 cerrado
+
+Fecha: 2026-08-26.
+
+El bloqueo historico descrito debajo fue resuelto con el toolchain portable del
+repositorio. Estado verificado:
+
+```text
+gradlew projects                         PASS
+core-model:testDebugUnitTest             PASS
+core-database:testDebugUnitTest          PASS
+feature-compass:testDebugUnitTest        PASS
+app:compileDebugKotlin                    PASS
+testDebugUnitTest                         PASS
+app:lintDebug                             PASS
+app:assembleDebug                         PASS
+edge npm test                             263/263 PASS
+edge npm run security:scan                PASS
+```
+
+APK debug generado:
+
+```text
+android/app/build/outputs/apk/debug/app-debug.apk
+SHA-256: CDFF7DE56240E77DA98008E054D4F55DE48CFCC1351B617BB6FD7F27A33483D7
+```
+
+La evidencia completa, el diagnostico de Windows y las validaciones fisicas
+pendientes estan en `docs/gates/GATE_18_REPRODUCIBLE_ANDROID_BUILD.md`.
+
+## Historial anterior
+
 Fecha: 2026-08-11.
 
 El entorno inicial no expone:

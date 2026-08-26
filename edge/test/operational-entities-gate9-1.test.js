@@ -103,6 +103,13 @@ test("GATE 9.1 removes inherited fake telemetry from the operational map", async
   assert.match(runtime, /operational-entity-marker/);
 });
 
+test("the authenticated operator has one map representation while PMTiles is active", async () => {
+  const app = await fs.readFile(new URL("../public/command/app.js", import.meta.url), "utf8");
+  assert.match(app, /const localOperatorId = currentSession && locationState\.current/);
+  assert.match(app, /if \(localOperatorId && entity\.id === localOperatorId\) return false/);
+  assert.match(app, /if \(offlineMap\.isActive\(\)\) \{[\s\S]*?marker\.classList\.add\("is-hidden"\);[\s\S]*?accuracy\.classList\.add\("is-hidden"\);/);
+});
+
 test("GATE 9.1 HTTP persists and audits entities while demo GPS stays non-telemetric", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "trilynk-entities-http-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));

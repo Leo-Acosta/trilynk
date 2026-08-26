@@ -22,6 +22,11 @@ $env:JAVA_HOME = $jdk
 $env:ANDROID_HOME = $sdk
 $env:ANDROID_SDK_ROOT = $sdk
 $env:GRADLE_USER_HOME = $gradleUserHome
+# This Windows host advertises AF_UNIX support but cannot connect to the
+# socket created by java.nio.Pipe. An invalid UDS directory makes the JDK use
+# its built-in TCP loopback fallback without opening an external listener.
+$env:JAVA_TOOL_OPTIONS = "-Djdk.net.unixdomain.tmpdir=Z:\trilynk-no-unix-socket"
+$env:JAVA_OPTS = "-Xmx2048m -Dfile.encoding=UTF-8"
 $env:Path = "$jdk\bin;$sdk\cmdline-tools\latest\bin;$sdk\platform-tools;$gradle\bin;$env:Path"
 
 [pscustomobject]@{

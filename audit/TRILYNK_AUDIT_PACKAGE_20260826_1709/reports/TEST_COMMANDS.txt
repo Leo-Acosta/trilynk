@@ -1,0 +1,3 @@
+npm test -> PASS (263/263)
+npm run security:scan -> PASS
+Gradle projects offline -> BLOCKED (JVM loopback connection failure before project evaluation)

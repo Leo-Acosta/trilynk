@@ -1,0 +1,14 @@
+{
+  "version": 8,
+  "name": "TRILYNK Local Empty",
+  "sources": {},
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#0B1620"
+      }
+    }
+  ]
+}

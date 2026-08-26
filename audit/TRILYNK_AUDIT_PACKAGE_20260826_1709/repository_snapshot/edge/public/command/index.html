@@ -1,0 +1,1876 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#071018">
+    <meta name="mobile-web-app-capable" content="yes">
+    <link rel="manifest" href="/command/manifest.webmanifest">
+    <title>TRILYNK Command</title>
+    <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
+    <link rel="stylesheet" href="/command/styles.css?v=gate-17-5-operator-dedupe-1">
+    <link rel="stylesheet" href="/command/field-shell.css?v=gate-17-5-operator-dedupe-1">
+  </head>
+  <body>
+    <div class="shell">
+      <div class="shell-corner corner-tl" aria-hidden="true"></div>
+      <div class="shell-corner corner-tr" aria-hidden="true"></div>
+      <div class="shell-corner corner-bl" aria-hidden="true"></div>
+      <div class="shell-corner corner-br" aria-hidden="true"></div>
+      <aside class="sidebar" id="shell-navigation" aria-label="Navegacion principal">
+        <div class="brand">
+          <div class="mark" aria-hidden="true"></div>
+          <div>
+            <h1>TRILYNK</h1>
+            <p>Tres redes. Una sola operacion.</p>
+          </div>
+        </div>
+        <nav class="nav" aria-label="Secciones">
+          <button class="nav-button" type="button" data-view="settings"><span class="nav-icon">CFG</span><span>CONFIGURACION</span></button>
+          <button class="nav-button has-priority" type="button" data-view="plan"><span class="nav-icon">PLN</span><span>PLAN</span></button>
+          <button class="nav-button is-active" type="button" data-view="overview"><span class="nav-icon">MAP</span><span>MAPA</span></button>
+          <button class="nav-button" type="button" data-view="operations"><span class="nav-icon">MSG</span><span>MENSAJES</span></button>
+          <button class="nav-button" type="button" data-view="video"><span class="nav-icon">VID</span><span>VIDEO</span></button>
+          <button class="nav-button" type="button" data-view="links"><span class="nav-icon">LNK</span><span>ENLACES</span></button>
+          <button class="nav-button" type="button" data-view="air"><span class="nav-icon">AIR</span><span>DRONES</span></button>
+          <button class="nav-button" type="button" data-view="modules"><span class="nav-icon">MOD</span><span>MODULOS</span></button>
+          <button class="nav-button" type="button" data-view="logs"><span class="nav-icon">EVT</span><span>EVENTOS</span></button>
+          <button class="nav-button" type="button" data-view="field"><span class="nav-icon">FLD</span><span>CAMPO</span></button>
+          <button class="nav-button" type="button" data-view="drill"><span class="nav-icon">DRL</span><span>ENSAYO</span></button>
+          <button class="nav-button" type="button" data-view="release"><span class="nav-icon">RLS</span><span>LIBERACION</span></button>
+          <button class="nav-button nav-sos" type="button" data-view="sos"><span class="nav-icon">SOS</span><span>SOS</span></button>
+        </nav>
+        <div class="sidebar-mode-control field-only" role="group" aria-label="Modo de interfaz">
+          <span>INTERFAZ</span>
+          <button class="tool-button" type="button" data-shell-mode="CAMPO">CAMPO</button>
+          <button class="tool-button" type="button" data-shell-mode="COMANDO">COMANDO</button>
+        </div>
+        <div class="sidebar-footer">
+          <span class="status-dot" id="node-dot"></span>
+          <span id="node-label">Sin datos</span>
+        </div>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <div class="field-shell-controls" aria-label="Composicion de interfaz">
+            <button class="icon-button field-only" id="shell-nav-toggle" type="button" title="Abrir menu" aria-label="Abrir navegacion" aria-expanded="false" aria-controls="shell-navigation">MENU</button>
+            <div class="shell-mode-control" role="group" aria-label="Modo de interfaz">
+              <button class="icon-button" type="button" data-shell-mode="CAMPO">CAMPO</button>
+              <button class="icon-button" type="button" data-shell-mode="COMANDO">COMANDO</button>
+            </div>
+            <button class="icon-button field-only" id="shell-context-toggle" type="button" title="Abrir informacion contextual" aria-label="Abrir informacion contextual" aria-expanded="false">INFO</button>
+          </div>
+          <div class="mission-title">
+            <span class="brand-line">TRILYNK</span>
+            <h2 id="view-title">OPERACION CONDOR 01</h2>
+            <p id="view-subtitle">Mapa operativo local - DEMO</p>
+          </div>
+          <div class="status-cluster" aria-label="Estado operativo">
+            <span class="status-pill" id="gps-status">GPS DEMO</span>
+            <span class="status-pill" id="link-status">REDES --</span>
+            <span class="status-pill">BATT --</span>
+            <span class="status-pill" id="clock-chip">--:--</span>
+            <span class="operator-chip" id="operator-chip">Sin sesion</span>
+            <button class="icon-button" id="pwa-status-toggle" type="button" title="Estado de instalacion y lifecycle" aria-label="Abrir estado PWA" aria-expanded="false" aria-controls="pwa-status-panel">PWA</button>
+            <button class="icon-button" id="context-action-toggle" type="button" title="Abrir acciones de la entidad seleccionada" aria-label="Abrir acciones contextuales" aria-expanded="false" aria-controls="context-action-panel">ACC</button>
+            <button class="icon-button" id="toggle-auto" type="button" title="Actualizacion automatica">AUTO</button>
+            <button class="icon-button" id="refresh" type="button" title="Actualizar">REF</button>
+            <button class="icon-button" id="logout" type="button" title="Salir">OFF</button>
+          </div>
+        </header>
+
+        <section class="view is-visible" id="view-overview">
+          <div class="map-layout">
+            <section class="panel tactical-map-panel">
+              <div class="section-head map-head">
+                <div>
+                  <h3>MAPA OPERATIVO</h3>
+                  <p id="map-description">Cartografia pendiente de validacion.</p>
+                </div>
+                <div class="map-tools">
+                  <span class="map-mode" id="map-renderer-mode">TOPO DEMO</span>
+                  <button class="tool-button" id="map-zoom-in" type="button" title="Acercar mapa">+</button>
+                  <button class="tool-button" id="map-zoom-out" type="button" title="Alejar mapa">-</button>
+                  <button class="tool-button" id="browser-gps" type="button" title="Activar GPS real"><span class="command-label">Activar GPS real</span><span class="field-label">GPS</span></button>
+                  <button class="tool-button" id="gps-center" type="button" title="Centrar en el operador"><span class="command-label">Centrar</span><span class="field-label">MI</span></button>
+                  <button class="tool-button" id="gps-follow" type="button" title="Seguir al operador"><span class="command-label">Seguir</span><span class="field-label">SEG</span></button>
+                  <button class="tool-button" id="gps-camera-mode" type="button" title="Modo de camara"><span class="command-label">Libre</span><span class="field-label">VISTA</span></button>
+                  <button class="tool-button" id="gps-register" type="button" title="Registrar posicion GPS"><span class="command-label">Reg GPS</span><span class="field-label">REG</span></button>
+                </div>
+              </div>
+              <div class="mission-map mission-map-large" id="mission-map">
+                <div class="offline-map-layer" id="offline-map-layer" aria-label="Mapa offline real"></div>
+                <div class="terrain-layer"></div>
+                <div class="terrain-shade ridge-a"></div>
+                <div class="terrain-shade ridge-b"></div>
+                <div class="terrain-shade valley"></div>
+                <div class="map-grid"></div>
+                <div class="operator-accuracy is-hidden" id="operator-accuracy"></div>
+                <div class="operator-position is-hidden" id="operator-position"><span>OP</span></div>
+                <div class="map-ribbon">
+                  <span id="map-gps-mode">GPS DEMO</span>
+                  <strong id="map-record-status">0 REG</strong>
+                  <span id="map-offline-mode">MAPA OFFLINE NO CARGADO</span>
+                </div>
+                <div class="coord-label coord-north" id="map-lat-north">LAT --</div>
+                <div class="coord-label coord-south" id="map-lat-south">LAT --</div>
+                <div class="coord-label coord-west" id="map-lon-west">LON --</div>
+                <div class="coord-label coord-east" id="map-lon-east">LON --</div>
+                <div class="map-scale">250 m</div>
+                <div class="map-compass"><span>N</span></div>
+                <div class="map-crosshair"></div>
+              </div>
+              <form class="map-form" id="mission-record-form">
+                <input name="label" maxlength="80" value="Registro mision" aria-label="Etiqueta del punto">
+                <select name="type" aria-label="Tipo">
+                  <option value="MARKER">Marcador</option>
+                  <option value="OBSERVATION">Observacion</option>
+                  <option value="HAZARD">Riesgo</option>
+                  <option value="AIR">Air</option>
+                </select>
+                <input name="lat" type="number" step="<REDACTED_COORDINATE>" value="<REDACTED_COORDINATE>" aria-label="Latitud">
+                <input name="lon" type="number" step="<REDACTED_COORDINATE>" value="<REDACTED_COORDINATE>" aria-label="Longitud">
+                <button class="button green" type="submit">Guardar punto</button>
+              </form>
+              <div class="map-legend">
+                <span><i class="legend-dot terrain"></i><span id="map-base-legend">Terreno GPS DEMO</span></span>
+                <span><i class="legend-dot marker"></i>Marcador</span>
+                <span><i class="legend-dot hazard"></i>Riesgo</span>
+                <span><i class="legend-dot gps"></i>GPS navegador</span>
+                <span><i class="legend-dot air"></i>Air SIMULADO</span>
+              </div>
+            </section>
+
+            <aside class="map-side" id="field-context-overview" aria-label="Informacion contextual del mapa">
+              <section class="panel compact-panel cartography-widget">
+                <div class="section-head mini-head">
+                  <h3>CARTOGRAFIA</h3>
+                  <span class="badge ok" id="cartography-source-state">PMTILES</span>
+                </div>
+                <form class="cartography-search" id="cartography-search-form">
+                  <input id="cartography-search-input" type="search" minlength="2" maxlength="80" autocomplete="off" placeholder="Buscar en la vista" aria-label="Buscar calle, lugar o punto de interes">
+                  <button class="tool-button" type="submit">BUSCAR</button>
+                </form>
+                <div class="cartography-search-results" id="cartography-search-results" aria-live="polite"></div>
+                <div class="cartography-controls">
+                  <label><input type="checkbox" data-cartography-layer="roads" checked> Calles y senderos</label>
+                  <label><input type="checkbox" data-cartography-layer="places" checked> Barrios y lugares</label>
+                  <label><input type="checkbox" data-cartography-layer="poi" checked> POI identificados</label>
+                  <label><input type="checkbox" data-cartography-layer="buildings" checked> Edificios</label>
+                  <label><input type="checkbox" data-cartography-layer="water" checked> Agua</label>
+                  <label><input type="checkbox" data-cartography-layer="landuse" checked> Parques y suelo</label>
+                  <label><input type="checkbox" data-cartography-layer="boundaries" checked> Limites</label>
+                </div>
+                <label class="cartography-density">Densidad de etiquetas
+                  <select id="cartography-density">
+                    <option value="BAJA">Baja</option>
+                    <option value="MEDIA" selected>Media</option>
+                    <option value="ALTA">Alta</option>
+                  </select>
+                </label>
+                <div class="cartography-legend" aria-label="Leyenda cartografica">
+                  <span><i class="cart-symbol health"></i>Salud OSM</span>
+                  <span><i class="cart-symbol reference"></i>Referencia OSM</span>
+                  <span><i class="cart-symbol operator"></i>Operador GPS</span>
+                  <span><i class="cart-symbol record"></i>Registro de mision</span>
+                  <span><i class="cart-symbol plan"></i>Entidad PLAN</span>
+                </div>
+                <div class="cartography-feature-detail" id="cartography-feature-detail">
+                  <strong>TOQUE UN SIMBOLO O ETIQUETA</strong>
+                  <small>Los POI sin nombre verificable permanecen ocultos.</small>
+                </div>
+              </section>
+              <section class="panel compact-panel entity-widget">
+                <div class="section-head mini-head">
+                  <h3>ENTIDADES OPERATIVAS</h3>
+                  <span class="badge" id="entity-live-count">0 LIVE</span>
+                </div>
+                <div class="entity-layer-grid" aria-label="Capas de entidades">
+                  <label><input type="checkbox" data-entity-layer="OPERATOR" checked> Operadores</label>
+                  <label><input type="checkbox" data-entity-layer="TEAM" checked> Equipos</label>
+                  <label><input type="checkbox" data-entity-layer="WAYPOINT"> Plan</label>
+                  <label><input type="checkbox" data-entity-layer="RELAY" checked> Relays</label>
+                  <label><input type="checkbox" data-entity-layer="VEHICLE" checked> Vehiculos</label>
+                  <label><input type="checkbox" data-entity-layer="SENSOR" checked> Sensores</label>
+                  <label><input type="checkbox" data-entity-layer="ASSET" checked> Activos</label>
+                  <label><input type="checkbox" data-entity-layer="TRACKS" checked> Tracks</label>
+                </div>
+                <div class="entity-detail" id="entity-detail">
+                  <strong>SIN TELEMETRIA VERIFICADA</strong>
+                  <small>Las entidades aparecen solo con evidencia suficiente. Active PLAN para ver puntos planificados.</small>
+                </div>
+              </section>
+              <section class="panel compact-panel gps-widget">
+                <div class="section-head mini-head">
+                  <h3>GPS OPERADOR</h3>
+                  <span class="badge warn" id="gps-source-state">DEMO</span>
+                </div>
+                <div class="gps-actions">
+                  <button class="tool-button" id="gps-activate-panel" type="button">Activar GPS real</button>
+                  <button class="tool-button" id="gps-register-panel" type="button">Registrar punto</button>
+                  <button class="tool-button" id="gps-diagnostic" type="button">Diagnostico</button>
+                </div>
+                <div class="gps-grid">
+                  <span><small>Latitud</small><strong id="gps-lat">--</strong></span>
+                  <span><small>Longitud</small><strong id="gps-lon">--</strong></span>
+                  <span><small>Precision</small><strong id="gps-accuracy">--</strong></span>
+                  <span><small>Permiso</small><strong id="gps-permission-state">PENDIENTE</strong></span>
+                  <span><small>Timestamp</small><strong id="gps-timestamp">--</strong></span>
+                  <span><small>Estado de senal</small><strong id="gps-signal-state">GPS APAGADO</strong></span>
+                  <span><small>Calidad / confianza</small><strong id="gps-quality-state">SIN MUESTRA</strong></span>
+                  <span><small>Movimiento</small><strong id="gps-motion-state">ESTABLE</strong></span>
+                  <span><small>Cobertura</small><strong id="gps-coverage-state">SIN MAPA ACTIVO</strong></span>
+                  <span><small>Seguimiento</small><strong id="gps-follow-state">OFF</strong></span>
+                  <span><small>Entorno</small><strong id="gps-secure-state">--</strong></span>
+                  <span><small>Ultimo error</small><strong id="gps-error-state">--</strong></span>
+                </div>
+                <div class="gps-map-status">
+                  <span>Mapa</span>
+                  <strong id="map-offline-state">SIN MAPA OFFLINE</strong>
+                  <small id="map-active-name">GPS opera sobre mapa demo si no hay tiles.</small>
+                  <small id="map-diagnostics">Renderer: DEMO / Source: NONE / WebGL: --</small>
+                  <small id="map-client-diagnostics">Navegador: -- / MapLibre: -- / Canvas: -- / Seguro: --</small>
+                  <small id="map-server-diagnostics">Servidor: diagnostico disponible para admin</small>
+                </div>
+                <div class="map-coverage-warning is-hidden" id="map-coverage-warning" role="status">
+                  <strong>FUERA DE COBERTURA OFFLINE</strong>
+                  <span id="map-coverage-distance">Distancia al limite: --</span>
+                  <div>
+                    <button class="tool-button" id="map-keep-view" type="button">Mantener vista</button>
+                    <button class="tool-button" id="map-auto-package" type="button">Cambiar paquete</button>
+                  </div>
+                </div>
+                <details class="map-manager" id="map-manager">
+                  <summary>GESTOR CARTOGRAFICO <span class="badge" id="map-manager-state">PENDIENTE</span></summary>
+                  <div class="map-manager-body">
+                    <label class="map-package-selector">Paquete cartografico
+                      <select id="map-package-select" aria-label="Paquete cartografico offline"></select>
+                    </label>
+                    <div class="map-package-detail" id="map-package-detail" aria-live="polite">Seleccione un paquete verificado.</div>
+                    <div class="map-manager-actions">
+                      <button class="tool-button" id="map-package-verify" type="button">Verificar</button>
+                      <button class="tool-button primary" id="map-package-activate" type="button">Activar</button>
+                      <button class="tool-button" id="map-package-rollback" type="button">Restaurar anterior</button>
+                    </div>
+                    <fieldset class="map-zone-builder">
+                      <legend>Zona offline</legend>
+                      <label>Metodo
+                        <select id="map-zone-mode">
+                          <option value="VIEW">Vista actual</option>
+                          <option value="RADIUS">Centro y radio</option>
+                          <option value="BBOX">Bounding box</option>
+                          <option value="RECTANGLE">Rectangulo</option>
+                          <option value="POLYGON">Poligono</option>
+                        </select>
+                      </label>
+                      <label>Nombre<input id="map-zone-name" value="sector-operativo-trilynk" maxlength="80"></label>
+                      <label>Radio km<input id="map-zone-radius" type="number" min="0.1" max="250" step="0.1" value="10"></label>
+                      <label class="map-zone-wide">BBox oeste,sur,este,norte<input id="map-zone-bbox" placeholder="-58.49,-34.69,-58.27,-34.51"></label>
+                      <label class="map-zone-wide">Poligono lon,lat por punto<input id="map-zone-polygon" placeholder="-58.40,-34.61; -58.37,-34.61; -58.38,-34.58"></label>
+                    </fieldset>
+                    <div class="map-manager-actions">
+                      <button class="tool-button" id="map-zone-use-view" type="button">Usar vista</button>
+                      <button class="tool-button" id="map-zone-use-gps" type="button">Usar GPS</button>
+                    </div>
+                    <div class="gps-map-status map-prep-status">
+                      <span>Preparacion</span>
+                      <strong id="map-prepared-name">SIN ZONA</strong>
+                      <small id="map-prepared-estimate">Defina zona antes de preparar PMTiles.</small>
+                      <progress id="map-preparation-progress" max="100" value="0"></progress>
+                      <span class="map-prep-metrics" aria-live="polite">
+                        <small>Datos <strong id="map-preparation-bytes">0 B / --</strong></small>
+                        <small>Teselas <strong id="map-preparation-tiles">0 / --</strong></small>
+                        <small>Tiempo <strong id="map-preparation-elapsed">0 s</strong></small>
+                        <small>Espacio <strong id="map-preparation-space">--</strong></small>
+                      </span>
+                      <small id="map-preparation-error"></small>
+                    </div>
+                    <div class="map-layer-list" id="map-layer-list"></div>
+                    <div class="map-manager-actions">
+                      <button class="tool-button primary map-prepare-button" id="map-prepare-current" type="button">Preparar zona</button>
+                      <button class="tool-button danger" id="map-preparation-cancel" type="button">Cancelar</button>
+                    </div>
+                  </div>
+                </details>
+              </section>
+              <section class="panel compact-panel compass-widget">
+                <div class="section-head mini-head">
+                  <h3>COMPASS PREMIUM</h3>
+                  <span class="badge warn" id="compass-status">DEMO MANUAL</span>
+                </div>
+                <div class="compass-face" id="compass-face" aria-label="Brujula operativa">
+                  <span class="compass-cardinal north">N</span>
+                  <span class="compass-cardinal east">E</span>
+                  <span class="compass-cardinal south">S</span>
+                  <span class="compass-cardinal west">W</span>
+                  <div class="compass-ring"></div>
+                  <div class="compass-needle" id="compass-needle"></div>
+                  <strong id="compass-heading">000 deg</strong>
+                  <small id="compass-cardinal">N</small>
+                </div>
+                <div class="compass-actions">
+                  <button class="tool-button" id="compass-activate" type="button">SENSOR</button>
+                  <button class="tool-button" id="compass-calibrate" type="button">RECALIBRAR</button>
+                  <button class="tool-button" id="compass-demo" type="button">DEMO</button>
+                </div>
+                <label class="compass-slider">Rumbo demo
+                  <input id="compass-heading-input" type="range" min="0" max="359" value="0">
+                </label>
+                <div class="compass-meta">
+                  <span>Norte <strong id="compass-north-type">PENDIENTE</strong></span>
+                  <span>Precision <strong id="compass-accuracy">--</strong></span>
+                  <span>Fuente <strong id="compass-source">--</strong></span>
+                  <span>Calidad <strong id="compass-quality">DEMO / NINGUNA</strong></span>
+                  <span>Rotacion <strong id="compass-rotation">0 deg</strong></span>
+                  <span>Edad <strong id="compass-age">--</strong></span>
+                  <span>Calibracion <strong id="compass-calibration">--</strong></span>
+                </div>
+                <p id="compass-note">DEMO / SIN SENSOR FISICO. Use SENSOR en tablet/celular compatible.</p>
+              </section>
+              <section class="panel compact-panel pnt-widget" aria-labelledby="pnt-title">
+                <div class="section-head mini-head">
+                  <h3 id="pnt-title">PNT CONFIDENCE</h3>
+                  <span class="badge bad" id="pnt-status">NO DISPONIBLE</span>
+                </div>
+                <div class="pnt-overview">
+                  <div class="pnt-gauge" id="pnt-gauge" aria-label="Confianza PNT">
+                    <div><strong id="pnt-score">0</strong><small>/100</small></div>
+                  </div>
+                  <div class="pnt-verdict">
+                    <span>Confianza operacional</span>
+                    <strong id="pnt-confidence">NINGUNA</strong>
+                    <small>Reglas deterministas v1</small>
+                  </div>
+                </div>
+                <div class="pnt-dimensions">
+                  <div><span>POSICION</span><strong id="pnt-position-score">0%</strong><i><b id="pnt-position-bar"></b></i></div>
+                  <div><span>NAVEGACION</span><strong id="pnt-navigation-score">0%</strong><i><b id="pnt-navigation-bar"></b></i></div>
+                  <div><span>TIEMPO</span><strong id="pnt-time-score">0%</strong><i><b id="pnt-time-bar"></b></i></div>
+                </div>
+                <div class="pnt-meta">
+                  <span><small>Fuentes P / N / T</small><strong id="pnt-sources">-- / -- / --</strong></span>
+                  <span><small>Edad P / N / T</small><strong id="pnt-ages">-- / -- / --</strong></span>
+                  <span><small>Incertidumbre P / N / T</small><strong id="pnt-uncertainty">-- / -- / --</strong></span>
+                  <span><small>Validacion</small><strong id="pnt-validation">REAL_UNVERIFIED</strong></span>
+                </div>
+                <ul class="pnt-reasons" id="pnt-reasons"><li>Esperando observaciones</li></ul>
+              </section>
+              <section class="panel compact-panel op-summary">
+                <h3>RESUMEN OPERATIVO</h3>
+                <div class="metric-row"><span>REGISTROS</span><strong id="op-record-count">0</strong></div>
+                <div class="metric-row"><span>SESIONES</span><strong id="op-session-count">0</strong></div>
+                <div class="metric-row"><span>EVENTOS</span><strong id="op-event-count">0</strong></div>
+                <div class="metric-row"><span>AIR</span><strong id="op-air-status">--</strong></div>
+                <dl class="facts compact-facts" id="node-status"></dl>
+              </section>
+              <section class="panel compact-panel">
+                <h3>REDES</h3>
+                <div class="transport-list" id="transport-list"></div>
+              </section>
+              <section class="panel compact-panel secure-state">
+                <strong>SEGURO</strong>
+                <span id="security-chip">--</span>
+              </section>
+              <section class="panel compact-panel system-health-mini">
+                <div class="section-head mini-head">
+                  <h3>SALUD</h3>
+                  <button class="tool-button" id="system-health-refresh" type="button">REF</button>
+                </div>
+                <div class="metric-row"><span>READINESS</span><strong id="system-readiness-state">--</strong></div>
+                <div class="metric-row"><span>SCORE</span><strong id="system-readiness-score">--</strong></div>
+                <div class="metric-row"><span>API</span><strong id="system-api-state">--</strong></div>
+                <div class="metric-row"><span>LATENCIA</span><strong id="system-latency">--</strong></div>
+              </section>
+            </aside>
+          </div>
+
+          <div class="summary-grid">
+            <article class="summary-card cyan">
+              <span>HaLow/IP</span>
+              <strong id="ip-chip">--</strong>
+              <small id="ip-detail">Transporte principal</small>
+            </article>
+            <article class="summary-card amber">
+              <span>LoRa</span>
+              <strong id="lora-chip">--</strong>
+              <small>SOS y posicion reducida</small>
+            </article>
+            <article class="summary-card violet">
+              <span>PTT</span>
+              <strong id="media-chip">--</strong>
+              <small>Senalizacion local</small>
+            </article>
+            <article class="summary-card green">
+              <span>Air</span>
+              <strong id="air-chip">--</strong>
+              <small id="air-detail">Simulado</small>
+            </article>
+            <article class="summary-card red">
+              <span>Firewall</span>
+              <strong id="security-chip-summary">--</strong>
+              <small>Local only</small>
+            </article>
+          </div>
+
+          <div class="grid two">
+            <details class="panel" open>
+              <summary>Estado del nodo</summary>
+              <dl class="facts" id="node-status-secondary"></dl>
+            </details>
+            <details class="panel" open>
+              <summary>Telemetria Air</summary>
+              <dl class="facts" id="air-facts"></dl>
+            </details>
+          </div>
+
+          <section class="panel system-health-panel">
+            <div class="section-head">
+              <div>
+                <h3>Panel de salud del sistema</h3>
+                <p>API local, almacenamiento, auditoria, exportaciones, sesion, firewall y readiness operacional.</p>
+              </div>
+              <span class="map-mode">LOCAL ONLY</span>
+            </div>
+            <div class="system-health-grid">
+              <span><small>Almacenamiento</small><strong id="system-storage-state">--</strong></span>
+              <span><small>Auditoria</small><strong id="system-audit-state">--</strong></span>
+              <span><small>Exportaciones</small><strong id="system-export-state">--</strong></span>
+              <span><small>Sesion</small><strong id="system-session-state">--</strong></span>
+              <span><small>Firewall</small><strong id="system-firewall-state">--</strong></span>
+            </div>
+            <div class="system-health-columns">
+              <div>
+                <h4>Checks operativos</h4>
+                <div class="health-check-list" id="system-health-checks"></div>
+              </div>
+              <div>
+                <h4>Alertas</h4>
+                <div class="health-alert-list" id="system-health-alerts"></div>
+              </div>
+            </div>
+          </section>
+
+          <details class="panel" open>
+            <summary>Transportes</summary>
+            <div class="transport-list" id="transport-list-secondary"></div>
+          </details>
+
+          <details class="panel">
+            <summary>Seguridad cibernetica</summary>
+            <dl class="facts" id="security-facts"></dl>
+            <div class="security-actions">
+              <button class="button danger" id="lockdown-on" type="button">Cerrar mision</button>
+              <button class="button green" id="lockdown-off" type="button">Modo normal</button>
+            </div>
+            <details class="compact-details">
+              <summary>Operadores locales</summary>
+              <div id="operator-list" class="item-list"></div>
+              <form class="message-row" id="passphrase-form">
+                <select name="username" aria-label="Operador">
+                  <option value="operator">operator</option>
+                  <option value="supervisor">supervisor</option>
+                  <option value="admin">admin</option>
+                </select>
+                <input name="passphrase" type="password" minlength="8" placeholder="Nueva clave local">
+                <button class="button secondary" type="submit">Cambiar</button>
+              </form>
+            </details>
+            <div id="security-audit" class="item-list"></div>
+          </details>
+        </section>
+
+        <section class="view" id="view-settings">
+          <div class="config-layout">
+            <section class="panel config-main">
+              <div class="step-tabs" aria-label="Pasos de configuracion">
+                <button class="step-tab is-active" type="button">1 DATOS</button>
+                <button class="step-tab" type="button">2 EQUIPOS</button>
+                <button class="step-tab" type="button">3 MAPA Y ZONA</button>
+                <button class="step-tab" type="button">4 REDES</button>
+                <button class="step-tab" type="button">5 SEGURIDAD</button>
+                <button class="step-tab" type="button">6 REVISION</button>
+              </div>
+
+              <div class="config-grid">
+                <section class="config-block">
+                  <h3>IDENTIDAD</h3>
+                  <label>Nombre de la mision <input id="config-name" value="OPERACION CONDOR 01" readonly></label>
+                  <label>Codigo <input id="config-code" value="CONDOR-01" readonly></label>
+                  <label>Tipo de operacion <input id="config-type" value="BUSQUEDA Y ASISTENCIA" readonly></label>
+                  <label>Coordinador <input id="config-operator" value="Sin sesion" readonly></label>
+                  <label>Descripcion <input id="config-description" value="Coordinacion y comunicaciones de campo" readonly></label>
+                </section>
+
+                <section class="config-block">
+                  <h3>TIEMPO Y ZONA</h3>
+                  <div class="config-pair">
+                    <label>Fecha inicio <input id="config-start-date" value="12/08/2026" readonly></label>
+                    <label>Hora <input id="config-start-time" value="10:30" readonly></label>
+                  </div>
+                  <div class="config-pair">
+                    <label>Fecha cierre <input id="config-end-date" value="12/08/2026" readonly></label>
+                    <label>Hora <input id="config-end-time" value="18:00" readonly></label>
+                  </div>
+                  <label>Area operativa <input id="config-area-label" value="SECTOR NORTE - DEMO" readonly></label>
+                  <label>Mapa base <input id="config-map-base" value="TOPOGRAFICO DEMO - NO MAPLIBRE" readonly></label>
+                </section>
+
+                <section class="config-block">
+                  <h3>MAPA Y GEOLOCALIZACION</h3>
+                  <div class="config-map-mini operational-map-mini">
+                    <div class="offline-map-layer" id="config-offline-map-layer" aria-label="Cartografia offline de la zona operativa"></div>
+                    <div class="map-runtime-message" id="config-map-runtime">VERIFICANDO CARTOGRAFIA</div>
+                  </div>
+                  <div class="map-context-strip">
+                    <strong id="config-map-state">VERIFICANDO</strong>
+                    <span id="config-map-name">Sin mapa seleccionado</span>
+                    <button class="button secondary" id="config-open-map" type="button">Abrir mapa</button>
+                  </div>
+                  <div class="config-pair">
+                    <label>Latitud centro <input id="config-lat" value="<REDACTED_COORDINATE>" readonly></label>
+                    <label>Longitud centro <input id="config-lon" value="<REDACTED_COORDINATE>" readonly></label>
+                  </div>
+                  <label>Origen GPS <input id="config-gps-source" value="NAVEGADOR / DEMO, NO SENSOR FISICO" readonly></label>
+                </section>
+              </div>
+
+              <div class="config-actions">
+                <button class="button secondary" id="config-save" type="button">Guardar borrador</button>
+                <button class="button primary" id="config-validate" type="button">Validar mision</button>
+                <button class="button green" id="config-activate" type="button">Activar mision</button>
+              </div>
+              <p class="config-note" id="config-note">Estado persistente local de mision.</p>
+            </section>
+
+            <aside class="panel mission-summary">
+              <h3>RESUMEN DE MISION</h3>
+              <div class="metric-row"><span>ESTADO</span><strong id="config-status">BORRADOR</strong></div>
+              <div class="metric-row"><span>OPERADORES</span><strong id="config-operators-count">--</strong></div>
+              <div class="metric-row"><span>REGISTROS</span><strong id="config-records-count">--</strong></div>
+              <div class="metric-row"><span>RED PRINCIPAL</span><strong id="config-primary-link">--</strong></div>
+              <div class="metric-row"><span>RESPALDO</span><strong id="config-backup-link">--</strong></div>
+              <div class="metric-row"><span>SEGURIDAD</span><strong id="config-security-state">--</strong></div>
+              <div class="review-box">
+                <span class="badge ok">PERSISTENTE</span>
+                <p>La configuracion se valida y persiste localmente. La activacion requiere datos y cartografia disponibles.</p>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <section class="view" id="view-plan">
+          <div class="plan-layout">
+            <section class="panel plan-map-panel">
+              <div class="section-head map-head">
+                <div>
+                  <h3>PLANIFICACION DE CAMPO</h3>
+                  <p>Ruta persistente sobre cartografia offline. Toque el mapa para agregar puntos cuando la edicion este activa.</p>
+                </div>
+                <div class="map-tools">
+                  <span class="map-mode" id="plan-map-mode">CARGANDO MAPA</span>
+                  <span class="map-mode" id="plan-status-badge">PLAN</span>
+                  <button class="tool-button" id="plan-zoom-in" type="button" title="Acercar">+</button>
+                  <button class="tool-button" id="plan-zoom-out" type="button" title="Alejar">-</button>
+                  <button class="tool-button" id="plan-fit-route" type="button">ENCUADRAR</button>
+                  <button class="tool-button field-only" id="shell-plan-tools-toggle" type="button" aria-label="Abrir herramientas de edicion del plan" aria-expanded="false" aria-controls="field-plan-tools">EDITAR</button>
+                </div>
+              </div>
+
+              <div class="mission-map plan-map">
+                <div class="offline-map-layer" id="plan-offline-map-layer" aria-label="Mapa real offline de planificacion"></div>
+                <div class="plan-map-fallback" id="plan-map-fallback">
+                  <strong>MAPA REAL NO DISPONIBLE</strong>
+                  <span>La ruta permanece guardada. Revise PMTiles y el diagnostico del mapa operativo.</span>
+                </div>
+                <div class="plan-status-ribbon">
+                  <span id="plan-map-health">MAPA: VERIFICANDO</span>
+                  <strong id="plan-edit-state">EDICION OFF</strong>
+                  <span id="plan-cot-ribbon">CoT: PREPARADO</span>
+                </div>
+              </div>
+
+              <div class="plan-field-tools" id="field-plan-tools">
+              <div class="plan-editor" aria-label="Herramientas de edicion del plan">
+                <input id="plan-point-label" maxlength="80" value="Nuevo punto" aria-label="Nombre del punto">
+                <select id="plan-point-role" aria-label="Tipo de punto">
+                  <option value="CHECKPOINT">Control</option>
+                  <option value="START">Inicio</option>
+                  <option value="RISK">Riesgo</option>
+                  <option value="RALLY">Reunion</option>
+                  <option value="END">Final</option>
+                </select>
+                <input id="plan-point-lat" inputmode="decimal" placeholder="Latitud" aria-label="Latitud del punto seleccionado">
+                <input id="plan-point-lon" inputmode="decimal" placeholder="Longitud" aria-label="Longitud del punto seleccionado">
+                <button class="button primary" id="plan-apply-selected" type="button" disabled>Aplicar datos</button>
+                <button class="tool-button" id="plan-move-up" type="button" title="Mover punto antes" disabled>&uarr;</button>
+                <button class="tool-button" id="plan-move-down" type="button" title="Mover punto despues" disabled>&darr;</button>
+                <button class="button secondary" id="plan-add-mode" type="button">Agregar en mapa</button>
+                <button class="button secondary" id="plan-add-gps" type="button">Usar GPS</button>
+                <button class="button secondary" id="plan-move-selected" type="button" disabled>Mover seleccionado</button>
+                <button class="button danger" id="plan-remove-selected" type="button" disabled>Quitar seleccionado</button>
+              </div>
+
+              <div class="plan-coverage-editor" aria-label="Editor de cobertura">
+                <strong>COBERTURA</strong>
+                <input id="plan-coverage-label" maxlength="80" value="Cobertura operativa" aria-label="Nombre de cobertura">
+                <input id="plan-coverage-radius" type="number" min="0.1" max="100" step="0.1" value="1" aria-label="Radio de cobertura en kilometros">
+                <select id="plan-coverage-transport" aria-label="Transporte de cobertura">
+                  <option value="HALOW_IP">HaLow / IP</option>
+                  <option value="LORA">LoRa</option>
+                  <option value="BACKHAUL">Backhaul</option>
+                </select>
+                <button class="button secondary" id="plan-coverage-from-selected" type="button" disabled>Crear en punto</button>
+              </div>
+
+              <div class="plan-actions">
+                <button class="button secondary" id="plan-save" type="button">Guardar plan</button>
+                <button class="button primary" id="plan-validate" type="button">Validar plan</button>
+                <button class="button amber" id="plan-publish" type="button">Publicar CoT</button>
+              </div>
+              <p class="config-note" id="plan-note">Plan persistente local.</p>
+              </div>
+            </section>
+
+            <aside class="plan-side" id="field-context-plan" aria-label="Informacion contextual del plan">
+              <section class="panel compact-panel">
+                <h3 id="plan-name">PLAN: SIN PLAN</h3>
+                <div class="metric-row"><span>DISTANCIA</span><strong id="plan-distance">0 km</strong></div>
+                <div class="metric-row"><span>TIEMPO</span><strong id="plan-time">SIN RUTA</strong></div>
+                <div class="metric-row"><span>PUNTOS</span><strong id="plan-record-count">0</strong></div>
+                <div class="metric-row"><span>DESNIVEL</span><strong id="plan-elevation">NO CALC.</strong></div>
+                <div class="metric-row"><span>RIESGO</span><strong class="warn-text" id="plan-risk">NO EVALUADO</strong></div>
+              </section>
+
+              <section class="panel compact-panel">
+                <h3>PUNTOS</h3>
+                <div class="plan-point-list" id="plan-waypoint-list"><span class="empty-operator-state">Sin puntos persistidos.</span></div>
+              </section>
+
+              <section class="panel compact-panel">
+                <h3>TRAMOS</h3>
+                <div class="plan-segment-list" id="plan-segment-list"><span>Sin medicion</span></div>
+              </section>
+
+              <section class="panel compact-panel">
+                <h3>CAPAS</h3>
+                <div class="layer-list">
+                  <label><input type="checkbox" id="plan-layer-route" checked> Ruta <strong>LOCAL</strong></label>
+                  <label><input type="checkbox" id="plan-layer-points" checked> Puntos <strong id="plan-points-layer-state">--</strong></label>
+                  <label><input type="checkbox" id="plan-layer-coverage" checked> Cobertura <strong id="plan-coverage-layer-state">--</strong></label>
+                  <span><i class="legend-dot gps"></i>Operadores autorizados <strong id="plan-users-state">--</strong></span>
+                </div>
+              </section>
+
+              <section class="panel compact-panel validation-panel">
+                <h3>VALIDACION</h3>
+                <div class="validation-row" id="plan-map-validation-row"><span>Mapa disponible</span><strong id="plan-map-validation">VERIFICANDO</strong></div>
+                <div class="validation-row" id="plan-route-validation-row"><span>Ruta minima</span><strong id="plan-route-validation">--</strong></div>
+                <div class="validation-row" id="plan-roles-validation-row"><span>Inicio / final</span><strong id="plan-roles-validation">--</strong></div>
+                <div class="validation-row" id="plan-coverage-validation-row"><span>Cobertura</span><strong id="plan-coverage-validation">--</strong></div>
+                <div class="validation-row"><span>Enlace disponible</span><strong id="plan-link-state">--</strong></div>
+                <div class="validation-row" id="plan-draft-validation-row"><span>Persistencia</span><strong id="plan-draft-validation">--</strong></div>
+                <div class="validation-row warn"><span>Publicacion CoT</span><strong id="plan-cot-validation">NO ENVIADA</strong></div>
+                <div class="validation-row" id="plan-offline-validation-row"><span>Mapa offline</span><strong id="plan-offline-validation">VERIFICANDO</strong></div>
+                <div class="validation-row ok"><span>Estado</span><strong id="plan-validation-state">LISTO</strong></div>
+              </section>
+            </aside>
+          </div>
+        </section>
+
+        <section class="view" id="view-operations" data-message-pane="timeline">
+          <nav class="message-pane-switch" aria-label="Panel de comunicaciones">
+            <button type="button" data-message-pane-target="conversations">SALAS</button>
+            <button class="is-active" type="button" data-message-pane-target="timeline">MENSAJES</button>
+            <button type="button" data-message-pane-target="comms">PTT / RED</button>
+          </nav>
+          <div class="voice-layout">
+            <aside class="panel channel-panel">
+              <div class="section-head">
+                <h3>CONVERSACIONES</h3>
+                <button class="tool-button" id="open-chat" type="button" title="Nueva conversacion">+</button>
+              </div>
+              <div class="conversation-type-filter" aria-label="Filtrar conversaciones">
+                <button class="filter is-active" type="button" data-conversation-type="">TODAS</button>
+                <button class="filter" type="button" data-conversation-type="DIRECT">DIRECTO</button>
+                <button class="filter" type="button" data-conversation-type="GROUP">GRUPO</button>
+                <button class="filter" type="button" data-conversation-type="ROOM">SALA</button>
+              </div>
+              <div class="channel-list" id="conversation-list"></div>
+              <details class="conversation-create" id="conversation-create">
+                <summary>NUEVA CONVERSACION</summary>
+                <form id="conversation-form">
+                  <select name="type" aria-label="Tipo de conversacion">
+                    <option value="DIRECT">Directo</option>
+                    <option value="GROUP">Grupo</option>
+                    <option value="ROOM">Sala</option>
+                  </select>
+                  <input name="label" maxlength="80" placeholder="Nombre visible" required>
+                  <input name="members" maxlength="300" placeholder="Miembros separados por coma">
+                  <button class="button primary" type="submit">Crear</button>
+                </form>
+              </details>
+              <div class="ops-strip voice-stats">
+                <span><strong id="chat-count">0</strong> mensajes</span>
+                <span><strong id="mission-count">0</strong> registros</span>
+                <span><strong id="media-count">0</strong> sesiones</span>
+              </div>
+            </aside>
+
+            <section class="panel conversation-panel">
+              <div class="section-head conversation-head">
+                <div>
+                  <h3 id="conversation-title">SALA: MISION GENERAL</h3>
+                  <p id="conversation-meta">Sala abierta local-first.</p>
+                </div>
+                <span class="badge warn" id="conversation-security">PROTECCION LOCAL</span>
+              </div>
+
+              <div class="conversation-toolbar">
+                <div class="filter-row voice-filter">
+                  <button class="filter is-active" type="button" data-chat-kind="">Todos</button>
+                  <button class="filter" type="button" data-chat-kind="TEXT">Texto</button>
+                  <button class="filter" type="button" data-chat-kind="VOICE_NOTE">Notas de voz</button>
+                  <button class="filter" type="button" data-chat-kind="AUDIO_SIGNAL">PTT</button>
+                  <button class="filter" type="button" data-chat-kind="VIDEO_MESSAGE">Videos</button>
+                  <button class="filter" type="button" data-chat-kind="VIDEO_SIGNAL">Solicitud video</button>
+                  <button class="filter" type="button" data-chat-kind="FILE">Archivos</button>
+                </div>
+                <label class="message-search">
+                  <span>BUSCAR</span>
+                  <input id="message-search-input" type="search" maxlength="80" placeholder="Texto, operador o archivo" autocomplete="off">
+                </label>
+              </div>
+              <div id="chat-messages" class="chat-list voice-chat" role="log" aria-live="polite"></div>
+
+              <div class="composer-dock">
+                <div class="message-operation-status" id="chat-operation-status" role="status" aria-live="polite">LISTO PARA ENVIAR</div>
+                <div class="message-delivery-strip" id="message-delivery-strip">
+                  <span>LOCAL-FIRST</span><strong>COLA DURABLE</strong><span>SIN ACK EXTERNO</span>
+                </div>
+                <form class="message-row voice-message-row" id="chat-form">
+                  <select name="priority" aria-label="Prioridad">
+                    <option value="P2_OPERATIONAL">Operacional</option>
+                    <option value="P1_POSITION">Posicion</option>
+                    <option value="P0_EMERGENCY">Emergencia</option>
+                  </select>
+                  <textarea id="message-input" name="text" rows="1" maxlength="500" placeholder="Mensaje a la mision..." autocomplete="off"></textarea>
+                  <label class="brief-fallback"><input name="allowBriefFallback" type="checkbox"> LoRa breve</label>
+                  <button class="button primary" type="submit">Enviar</button>
+                </form>
+                <div class="composer-tools" aria-label="Herramientas de mensaje">
+                  <button type="button" data-composer-toggle="attachment-transfer">ARCHIVO</button>
+                  <button type="button" data-composer-toggle="voice-note-recorder">VOZ</button>
+                  <button type="button" data-composer-toggle="video-message-recorder">CAMARA</button>
+                  <button type="button" data-composer-toggle="touch-keyboard">TECLADO</button>
+                  <span>El envio externo requiere confirmacion verificable.</span>
+                </div>
+              <details class="attachment-transfer" id="attachment-transfer">
+                <summary><strong>ADJUNTOS SEGUROS</strong><span>SHA-256 · REANUDABLE · SIN LoRa</span></summary>
+                <form id="attachment-form">
+                  <input id="attachment-file" name="file" type="file" required accept="image/jpeg,image/png,image/webp,application/pdf,text/plain,.csv,.geojson,.gpx,.zip">
+                  <input name="caption" maxlength="160" placeholder="Descripcion operativa">
+                  <button class="button primary" type="submit">Transferir</button>
+                </form>
+                <div class="attachment-progress" id="attachment-progress" aria-live="polite">Sin transferencia activa.</div>
+                <div class="attachment-list" id="attachment-list"></div>
+                <p class="attachment-policy">Maximo 50 MB. Los fragmentos y el archivo completo se verifican con SHA-256. LoRa queda bloqueado automaticamente.</p>
+              </details>
+              <details class="voice-note-recorder" id="voice-note-recorder">
+                <summary><strong>NOTA DE VOZ</strong><span>MICROFONO LOCAL · SHA-256 · SIN LoRa</span></summary>
+                <div class="voice-note-control-row">
+                  <button class="button primary" id="voice-note-toggle" type="button">Grabar nota</button>
+                  <button class="button secondary" id="voice-note-pause" type="button" disabled>Pausar</button>
+                  <button class="button green" id="voice-note-send" type="button" disabled>Enviar audio</button>
+                  <button class="button danger" id="voice-note-cancel" type="button" disabled>Descartar</button>
+                  <div class="voice-note-state" aria-live="polite">
+                    <strong id="voice-note-state">LISTA</strong>
+                    <span id="voice-note-time">00:00 / 01:00</span>
+                    <span id="voice-note-size">0 B</span>
+                  </div>
+                </div>
+                <audio id="voice-note-preview" controls preload="metadata" hidden></audio>
+                <p id="voice-note-detail">La grabacion queda local, se fragmenta y verifica antes de entrar en la cola IP.</p>
+              </details>
+              <details class="video-message-recorder" id="video-message-recorder">
+                <summary><strong>MENSAJE DE VIDEO</strong><span>CAMARA LOCAL · REVISION · SHA-256 · SIN LoRa</span></summary>
+                <div class="video-capture-layout">
+                  <video id="video-message-preview" playsinline muted></video>
+                  <div class="video-capture-controls">
+                    <button class="button primary" id="video-message-toggle" type="button">Abrir camara</button>
+                    <button class="button secondary" id="video-message-pause" type="button" disabled>Pausar</button>
+                    <button class="button secondary" id="video-message-camera" type="button" disabled>Cambiar camara</button>
+                    <button class="button green" id="video-message-send" type="button" disabled>Enviar video</button>
+                    <button class="button danger" id="video-message-cancel" type="button" disabled>Descartar</button>
+                  </div>
+                  <div class="video-message-state" aria-live="polite">
+                    <strong id="video-message-state">LISTA</strong>
+                    <span id="video-message-time">00:00 / 01:00</span>
+                    <span id="video-message-size">0 B</span>
+                    <span id="video-message-resolution">--</span>
+                    <span id="video-message-thumbnail-state">MINIATURA --</span>
+                  </div>
+                </div>
+                <p id="video-message-detail">La camara solo se activa por accion explicita. Revise el clip antes de enviarlo por una ruta IP.</p>
+              </details>
+              <details class="touch-keyboard" id="touch-keyboard" aria-label="Teclado tactil">
+                <summary class="keyboard-status">
+                  <strong>TECLADO TACTIL</strong>
+                  <span>Entrada local - no envia hasta confirmar</span>
+                </summary>
+                <div class="keyboard-row">
+                  <button type="button" data-key="Q">Q</button><button type="button" data-key="W">W</button><button type="button" data-key="E">E</button><button type="button" data-key="R">R</button><button type="button" data-key="T">T</button><button type="button" data-key="Y">Y</button><button type="button" data-key="U">U</button><button type="button" data-key="I">I</button><button type="button" data-key="O">O</button><button type="button" data-key="P">P</button>
+                </div>
+                <div class="keyboard-row">
+                  <button type="button" data-key="A">A</button><button type="button" data-key="S">S</button><button type="button" data-key="D">D</button><button type="button" data-key="F">F</button><button type="button" data-key="G">G</button><button type="button" data-key="H">H</button><button type="button" data-key="J">J</button><button type="button" data-key="K">K</button><button type="button" data-key="L">L</button><button type="button" data-key="Ñ">Ñ</button>
+                </div>
+                <div class="keyboard-row">
+                  <button type="button" data-key="Z">Z</button><button type="button" data-key="X">X</button><button type="button" data-key="C">C</button><button type="button" data-key="V">V</button><button type="button" data-key="B">B</button><button type="button" data-key="N">N</button><button type="button" data-key="M">M</button><button type="button" data-key=",">,</button><button type="button" data-key=".">.</button><button type="button" data-action="backspace">BORRAR</button>
+                </div>
+                <div class="keyboard-row keyboard-actions">
+                  <button type="button" data-key=" ">ESPACIO</button>
+                  <button type="button" data-template="POSICION CONFIRMADA">POSICION</button>
+                  <button type="button" data-template="RECIBIDO">RECIBIDO</button>
+                  <button type="button" data-template="NECESITO APOYO">APOYO</button>
+                  <button type="button" data-action="clear">LIMPIAR</button>
+                </div>
+              </details>
+              </div>
+            </section>
+
+            <aside class="voice-side">
+              <section class="panel ptt-panel">
+                <h3>PTT</h3>
+                <button class="ptt-button" id="quick-audio" type="button">
+                  <span id="ptt-floor-label">TURNO LIBRE</span>
+                  <strong id="ptt-floor-state">PTT</strong>
+                </button>
+                <p id="ptt-floor-detail">Mantener para solicitar turno. Solo señalizacion: PTT no transporta audio.</p>
+                <div class="quick-voice-actions">
+                  <button class="button secondary" id="quick-text" type="button">Texto rapido</button>
+                  <button class="button secondary" id="quick-video" type="button">Mensaje video</button>
+                </div>
+              </section>
+
+              <section class="panel compact-panel audio-call-panel" aria-labelledby="audio-call-title">
+                <div class="audio-call-head">
+                  <h3 id="audio-call-title">LLAMADA IP</h3>
+                  <span class="badge warn" id="audio-call-state">SIN LLAMADA</span>
+                </div>
+                <p class="audio-call-contract">Audio WebRTC real. Señalización PTT separada. Sin tránsito por LoRa.</p>
+                <label class="audio-call-target">DESTINO
+                  <input id="audio-call-target" maxlength="96" value="operator" autocomplete="off" spellcheck="false">
+                </label>
+                <div class="audio-call-actions">
+                  <button class="button primary" id="audio-call-start" type="button">Llamar</button>
+                  <button class="button green" id="audio-call-answer" type="button" disabled>Atender</button>
+                  <button class="button danger" id="audio-call-end" type="button" disabled>Cortar</button>
+                </div>
+                <audio id="audio-call-remote" autoplay></audio>
+                <div class="audio-call-peer"><span>PAR</span><strong id="audio-call-peer">--</strong></div>
+                <div class="audio-call-quality" aria-label="Calidad de llamada">
+                  <span><small>RTT</small><strong id="audio-call-rtt">--</strong></span>
+                  <span><small>JITTER</small><strong id="audio-call-jitter">--</strong></span>
+                  <span><small>PÉRDIDA</small><strong id="audio-call-loss">--</strong></span>
+                  <span><small>BITRATE</small><strong id="audio-call-bitrate">--</strong></span>
+                </div>
+                <div class="audio-call-security">
+                  <span id="audio-call-transport">RUTA --</span>
+                  <strong id="audio-call-encryption">DTLS-SRTP PENDIENTE</strong>
+                </div>
+                <p id="audio-call-detail">Disponible entre operadores autenticados en la red IP local.</p>
+              </section>
+
+              <section class="panel compact-panel voice-links">
+                <h3>REDES</h3>
+                <div class="metric-row"><span>HaLow</span><strong id="voice-ip-state">--</strong></div>
+                <div class="metric-row"><span>LoRa</span><strong id="voice-lora-state">--</strong></div>
+                <div class="metric-row"><span>PTT</span><strong id="voice-ptt-state">--</strong></div>
+                <div class="metric-row"><span>ACK</span><strong id="voice-ack-state">LOCAL</strong></div>
+              </section>
+
+              <section class="panel compact-panel reliability-panel">
+                <h3>CONFIANZA</h3>
+                <div class="validation-row ok"><span>Sesion local</span><strong id="voice-session-state">--</strong></div>
+                <div class="validation-row ok"><span>CSRF</span><strong id="voice-csrf-state">--</strong></div>
+                <div class="validation-row ok"><span>Politica LoRa</span><strong>ACTIVA</strong></div>
+                <div class="validation-row warn"><span>Entrega externa</span><strong>NO GARANT.</strong></div>
+              </section>
+
+              <section class="panel fallback-panel">
+                <h3>FALLBACK LoRa</h3>
+                <p>Solo texto, posicion y SOS. Audio/video no permitido por politica.</p>
+                <span class="badge warn">LIMITADO</span>
+              </section>
+            </aside>
+          </div>
+
+          <div class="grid two voice-bottom">
+            <form class="panel form-panel" id="sos-form">
+              <h3>SOS LoRa</h3>
+              <label>Texto breve <input name="text" maxlength="48" value="SOS operador"></label>
+              <label>Latitud <input name="lat" type="number" step="<REDACTED_COORDINATE>" value="<REDACTED_COORDINATE>"></label>
+              <label>Longitud <input name="lon" type="number" step="<REDACTED_COORDINATE>" value="<REDACTED_COORDINATE>"></label>
+              <button class="button amber" type="submit">Enviar SOS</button>
+            </form>
+
+            <details class="panel" open>
+              <summary>Sesiones audio/video</summary>
+              <div id="media-sessions" class="item-list"></div>
+            </details>
+          </div>
+        </section>
+
+        <section class="view" id="view-video">
+          <div class="video-layout">
+            <section class="panel video-main">
+              <div class="section-head video-head">
+                <div>
+                  <h3>VIDEO EN VIVO</h3>
+                  <p>Consola de fuentes verificables. Sin camara real conectada ni plano de media activo.</p>
+                </div>
+                <div class="video-badges">
+                  <span class="badge warn" id="video-source-state">DEMO</span>
+                  <span class="badge warn" id="video-encryption-state">NO APLICA</span>
+                  <span class="badge warn" id="video-recording-state">GRABACION OFF</span>
+                </div>
+              </div>
+
+              <div class="video-viewport">
+                <div class="video-health-strip">
+                  <span>VIDEO HEALTH</span>
+                  <strong id="video-health-state">DEMO / NO OPERATIVO</strong>
+                  <span id="video-route-state">RUTA --</span>
+                </div>
+                <div class="video-demo-scene">
+                  <div class="video-horizon"></div>
+                  <div class="video-valley"></div>
+                  <div class="video-route-line"></div>
+                  <div class="video-noise"></div>
+                </div>
+                <div class="video-overlay top-left">
+                  <strong id="video-source-identity">FUENTE SINTETICA LOCAL</strong>
+                  <span id="video-source-origin">DEMO / SIN CAMARA REAL</span>
+                </div>
+                <div class="video-overlay top-right">
+                  <span id="video-resolution">RESOLUCION --</span>
+                  <strong id="video-record-state">GRABACION OFF</strong>
+                </div>
+                <div class="video-overlay bottom-left">
+                  <span id="video-source-protocol">Protocolo: NONE</span>
+                  <span id="video-source-age">Antiguedad: --</span>
+                </div>
+                <div class="video-degrade-card">
+                  <strong>DEGRADACION SEGURA</strong>
+                  <span>Si IP cae: congelar ultimo cuadro, registrar evento y mantener texto/posicion por LoRa.</span>
+                </div>
+              </div>
+
+              <div class="video-lower">
+                <section class="video-sources">
+                  <h3>FUENTES</h3>
+                  <button class="source-item is-active" data-video-source="video-demo-local" type="button">
+                    <span class="source-thumb aerial"></span>
+                    <strong>FUENTE SINTETICA LOCAL</strong>
+                    <small>DEMO / NO ES TELEMETRIA</small>
+                  </button>
+                </section>
+
+                <section class="video-controls">
+                  <h3>CONTROLES</h3>
+                  <div class="video-control-grid">
+                    <button class="button secondary" type="button" disabled>Captura bloqueada</button>
+                    <button class="button danger" type="button" disabled>Grabar bloqueado</button>
+                    <button class="button secondary" id="quick-audio-video" type="button">Audio</button>
+                    <button class="button secondary" id="quick-video-map" type="button">Abrir en mapa</button>
+                  </div>
+                </section>
+              </div>
+            </section>
+
+            <aside class="video-side">
+              <section class="panel compact-panel">
+                <h3>DATOS DEL ENLACE</h3>
+                <div class="metric-row"><span>Ruta activa</span><strong id="video-link-state">--</strong></div>
+                <div class="metric-row"><span>Ruta respaldo</span><strong id="video-backup-state">--</strong></div>
+                <div class="metric-row"><span>Modo seguro</span><strong id="video-safe-state">--</strong></div>
+                <div class="metric-row"><span>Prioridad</span><strong>IP VIDEO</strong></div>
+                <div class="metric-row"><span>Fallback</span><strong>LoRa TEXTO</strong></div>
+                <div class="metric-row"><span>Bitrate</span><strong id="video-bitrate">--</strong></div>
+                <div class="metric-row"><span>Latencia</span><strong id="video-latency">--</strong></div>
+                <div class="metric-row"><span>Perdida</span><strong id="video-packet-loss">--</strong></div>
+                <div class="metric-row"><span>Cifrado</span><strong id="video-encryption">--</strong></div>
+                <div class="metric-row"><span>Grabacion</span><strong id="video-recording">OFF</strong></div>
+              </section>
+
+              <section class="panel compact-panel video-transport-policy">
+                <h3>HALOW + LoRa</h3>
+                <div class="transport-lane primary-lane">
+                  <strong>HaLow/IP</strong>
+                  <span>Video, audio senalizado, control y ACK de sesion.</span>
+                  <em id="video-halow-lane">--</em>
+                </div>
+                <div class="transport-lane backup-lane">
+                  <strong>LoRa</strong>
+                  <span>SOS, texto breve, posicion, ACK minimo. No video.</span>
+                  <em id="video-lora-lane">--</em>
+                </div>
+                <div class="transport-lane lock-lane">
+                  <strong>Regla dura</strong>
+                  <span>Si baja HaLow, el video se pausa y la mision conserva mensajes criticos por LoRa.</span>
+                  <em>SEGURO</em>
+                </div>
+              </section>
+
+              <section class="panel compact-panel video-checklist">
+                <h3>PRE-CHEQUEO</h3>
+                <div class="validation-row ok"><span>Sesion local</span><strong id="video-local-session">--</strong></div>
+                <div class="validation-row ok"><span>CSRF</span><strong id="video-csrf-state">--</strong></div>
+                <div class="validation-row ok"><span>IP principal</span><strong id="video-ip-check">--</strong></div>
+                <div class="validation-row warn"><span>Camara real</span><strong id="video-real-source">NO CONECT.</strong></div>
+              </section>
+
+              <section class="panel compact-panel validation-panel">
+                <h3>POLITICA</h3>
+                <div class="validation-row ok"><span>Video por IP</span><strong id="video-policy-ip">--</strong></div>
+                <div class="validation-row warn"><span>LoRa</span><strong>SIN AUDIO/VIDEO</strong></div>
+                <div class="validation-row ok"><span>Sesion</span><strong id="video-session-state">--</strong></div>
+                <div class="validation-row warn"><span>Hardware</span><strong>NO CONECT.</strong></div>
+                <div class="validation-row warn"><span>Registro local</span><strong id="video-local-record-policy">OFF</strong></div>
+              </section>
+
+              <section class="panel compact-panel">
+                <h3>ACCIONES</h3>
+                <div class="quick-voice-actions">
+                  <button class="button primary" id="video-start-session" type="button">Senalizar video</button>
+                  <button class="button secondary" id="video-reconnect" type="button">Reverificar enlace</button>
+                  <button class="button secondary" id="video-open-map" type="button">Abrir en mapa</button>
+                  <button class="button amber" type="button" disabled>Compartir bloqueado</button>
+                </div>
+              </section>
+
+              <section class="panel compact-panel video-health-log">
+                <h3>BITACORA VIDEO</h3>
+                <div class="video-log-row"><strong id="video-log-time">--:--</strong><span>Health check local</span><em id="video-log-result">PENDIENTE</em></div>
+                <div class="video-log-row"><strong>REC</strong><span>Grabacion sin fuente real</span><em id="video-record-log">OFF</em></div>
+                <div class="video-log-row"><strong>POL</strong><span>LoRa bloquea audio/video</span><em>OK</em></div>
+                <div class="video-log-row"><strong>HAL</strong><span>HaLow reservado para video fluido</span><em id="video-halow-log">--</em></div>
+                <div class="video-log-row"><strong>REC</strong><span>Grabacion local demo</span><em>ARMADA</em></div>
+              </section>
+            </aside>
+          </div>
+        </section>
+
+        <section class="view" id="view-links">
+          <div class="links-layout">
+            <section class="panel link-command-panel">
+              <div class="section-head">
+                <div>
+                  <h3>GESTOR DE ENLACES</h3>
+                  <p>Seleccion automatica de transporte, prioridad HaLow y fallback critico LoRa.</p>
+                </div>
+                <div class="link-health-chip" id="links-health-state">--</div>
+              </div>
+
+              <div class="link-route-board">
+                <article class="link-route-card primary-route">
+                  <div class="route-card-head">
+                    <span class="route-icon">IP</span>
+                    <div>
+                      <strong>RED 1 - HaLow/IP</strong>
+                      <small>Principal para mensajes, control y video senalizado.</small>
+                    </div>
+                    <em id="links-halow-state">--</em>
+                  </div>
+                  <div class="route-meter"><span id="links-halow-meter"></span></div>
+                  <div class="route-metrics">
+                    <span>Latencia <strong id="links-halow-latency">--</strong></span>
+                    <span>Capacidad <strong id="links-halow-capacity">--</strong></span>
+                    <span>Video <strong id="links-halow-video">--</strong></span>
+                  </div>
+                </article>
+
+                <article class="link-route-card backup-route">
+                  <div class="route-card-head">
+                    <span class="route-icon">LR</span>
+                    <div>
+                      <strong>RED 2 - LoRa</strong>
+                      <small>Respaldo austero: SOS, texto, posicion y ACK.</small>
+                    </div>
+                    <em id="links-lora-state">--</em>
+                  </div>
+                  <div class="route-meter amber"><span id="links-lora-meter"></span></div>
+                  <div class="route-metrics">
+                    <span>Payload <strong id="links-lora-payload">--</strong></span>
+                    <span>Fallback <strong id="links-lora-fallback">--</strong></span>
+                    <span>Video <strong id="links-lora-video">NO</strong></span>
+                  </div>
+                </article>
+
+                <article class="link-route-card backhaul-route">
+                  <div class="route-card-head">
+                    <span class="route-icon">BK</span>
+                    <div>
+                      <strong>RED 3 - Backhaul</strong>
+                      <small>Reservada para salida IP/VPN cuando exista core externo.</small>
+                    </div>
+                    <em id="links-backhaul-state">--</em>
+                  </div>
+                  <div class="route-meter purple"><span></span></div>
+                  <div class="route-metrics">
+                    <span>VPN <strong id="links-vpn-state">--</strong></span>
+                    <span>Core <strong>LOCAL</strong></span>
+                    <span>Salida <strong>NO EXT.</strong></span>
+                  </div>
+                </article>
+              </div>
+
+              <div class="link-flow" aria-label="Flujo de transporte">
+                <div class="flow-node">TRILYNK<br>OPERADOR</div>
+                <div class="flow-lines">
+                  <span class="flow-line halow-line"></span>
+                  <span class="flow-line lora-line"></span>
+                  <span class="flow-line backhaul-line"></span>
+                </div>
+                <div class="flow-node relay-node">RELAY<br>LOCAL</div>
+                <div class="flow-lines">
+                  <span class="flow-line halow-line"></span>
+                  <span class="flow-line lora-line"></span>
+                  <span class="flow-line backhaul-line"></span>
+                </div>
+                <div class="flow-node core-node">CORE<br>EDGE</div>
+              </div>
+
+              <div class="traffic-policy-table">
+                <div class="traffic-row header"><span>CAPACIDAD</span><span>RUTA</span><span>FALLBACK</span><span>DECISION</span></div>
+                <div id="links-capability-matrix"></div>
+              </div>
+            </section>
+
+            <aside class="links-side">
+              <section class="panel compact-panel diagnostic-only">
+                <div class="panel-title-row">
+                  <h3>DISPOSITIVOS</h3>
+                  <span class="badge" id="device-registry-summary">--</span>
+                </div>
+                <div class="device-registry-list" id="device-registry-list"></div>
+              </section>
+
+              <section class="panel compact-panel">
+                <h3>RUTA ACTIVA</h3>
+                <div class="metric-row"><span>Principal</span><strong id="links-primary-route">--</strong></div>
+                <div class="metric-row"><span>Respaldo</span><strong id="links-backup-route">--</strong></div>
+                <div class="metric-row"><span>Plano media</span><strong id="links-media-plane">--</strong></div>
+                <div class="metric-row"><span>Politica</span><strong id="links-policy-state">--</strong></div>
+                <div class="metric-row"><span>PNT observado</span><strong id="links-pnt-state">--</strong></div>
+                <div class="metric-row"><span>Incertidumbre pos.</span><strong id="links-pnt-uncertainty">--</strong></div>
+              </section>
+
+              <section class="panel compact-panel validation-panel">
+                <h3>VALIDACION</h3>
+                <div class="validation-row ok"><span>Firewall local</span><strong id="links-firewall-state">--</strong></div>
+                <div class="validation-row ok"><span>Sesion</span><strong id="links-session-state">--</strong></div>
+                <div class="validation-row ok"><span>CSRF</span><strong id="links-csrf-state">--</strong></div>
+                <div class="validation-row warn"><span>Hardware real</span><strong>NO CONFIG.</strong></div>
+                <div class="validation-row ok"><span>Regla LoRa</span><strong>SIN AV</strong></div>
+              </section>
+
+              <section class="panel compact-panel degradation-panel">
+                <h3>DEGRADACION</h3>
+                <div id="links-degradation-list" class="degradation-list"></div>
+              </section>
+
+              <section class="panel compact-panel link-decision-log">
+                <h3>BITACORA DE DECISION</h3>
+                <div class="video-log-row"><strong id="links-log-time">--:--</strong><span>Health check rutas</span><em id="links-log-result">--</em></div>
+                <div class="video-log-row"><strong>POL</strong><span>Video bloqueado por LoRa</span><em>OK</em></div>
+                <div class="video-log-row"><strong>IP</strong><span>HaLow reservado para media</span><em id="links-ip-log">--</em></div>
+                <div class="video-log-row"><strong>LR</strong><span>Canal critico de baja carga</span><em id="links-lora-log">--</em></div>
+              </section>
+
+              <section class="panel compact-panel">
+                <h3>TRANSPORTES RAW</h3>
+                <div class="transport-list" id="transport-list-links"></div>
+              </section>
+            </aside>
+          </div>
+        </section>
+
+        <section class="view" id="view-air">
+          <div class="air-layout">
+            <section class="panel air-main-panel">
+              <div class="section-head">
+                <div>
+                  <h3>CONTROL DE DRONES</h3>
+                  <p>Banco de simulacion aislado. Ninguna posicion o imagen se presenta como telemetria real.</p>
+                </div>
+                <div class="air-mode-chip" id="air-mode-chip">SIMULADO</div>
+              </div>
+
+              <div class="air-video-stage">
+                <div class="video-demo-scene air-demo-scene" aria-hidden="true">
+                  <div class="video-horizon"></div>
+                  <div class="video-valley"></div>
+                  <div class="video-route-line"></div>
+                  <div class="video-noise"></div>
+                </div>
+                <div class="video-overlay top-left"><strong id="air-source-identity">AIR SIMULATOR</strong><span id="air-flight-state">--</span></div>
+                <div class="video-overlay top-right">DEMO SINTETICO / SIN CAMARA</div>
+                <div class="video-overlay bottom-left" id="air-source-origin">SIMULATION / LOCAL</div>
+                <div class="air-crosshair" aria-hidden="true"></div>
+              </div>
+
+              <div class="air-control-strip">
+                <button class="button secondary" type="button" disabled>Captura fisica bloqueada</button>
+                <button class="button secondary" type="button" disabled>Grabacion fisica bloqueada</button>
+                <button class="button primary" id="air-rth" type="button">RTH simulado</button>
+                <button class="button danger" id="air-forbidden" type="button">Probar bloqueo</button>
+                <button class="button amber" id="air-link-loss" type="button">Perder enlace demo</button>
+                <button class="button secondary" id="air-link-reconnect" type="button">Reconectar demo</button>
+              </div>
+
+              <div class="air-safety-sequence">
+                <div class="sequence-step ok"><strong>1</strong><span>Sesion local</span><em id="air-seq-session">--</em></div>
+                <div class="sequence-step ok"><strong>2</strong><span>CSRF</span><em id="air-seq-csrf">--</em></div>
+                <div class="sequence-step ok"><strong>3</strong><span>Geofence</span><em id="air-seq-geofence">--</em></div>
+                <div class="sequence-step warn"><strong>4</strong><span>Hardware real</span><em id="air-seq-hardware">--</em></div>
+              </div>
+
+              <form class="air-move-console" id="air-move-form">
+                <div>
+                  <h3>MOVER AIR SIMULADO</h3>
+                  <p>El Core rechaza posiciones fuera del geofence. No se envia comando a una aeronave real.</p>
+                </div>
+                <label>Latitud <input name="lat" type="number" step="<REDACTED_COORDINATE>" value="<REDACTED_COORDINATE>"></label>
+                <label>Longitud <input name="lon" type="number" step="<REDACTED_COORDINATE>" value="<REDACTED_COORDINATE>"></label>
+                <label>Altura <input name="alt" type="number" step="1" value="45"></label>
+                <button class="button green" type="submit">Actualizar posicion</button>
+              </form>
+            </section>
+
+            <aside class="air-side">
+              <section class="panel compact-panel air-map-panel">
+                <h3>MAPA AIR</h3>
+                <div class="air-evidence-state" id="air-map-evidence">
+                  <strong>DEMO / OCULTO DEL MAPA OPERATIVO</strong>
+                  <span>Se requiere posicion LIVE desde un adaptador autorizado.</span>
+                </div>
+              </section>
+
+              <section class="panel compact-panel">
+                <h3>TELEMETRIA</h3>
+                <div class="metric-row"><span>Vehiculo</span><strong id="air-vehicle-id">--</strong></div>
+                <div class="metric-row"><span>Fuente</span><strong id="air-telemetry-source">--</strong></div>
+                <div class="metric-row"><span>Estado</span><strong id="air-telemetry-state">--</strong></div>
+                <div class="metric-row"><span>Protocolo</span><strong id="air-telemetry-protocol">--</strong></div>
+                <div class="metric-row"><span>Modo</span><strong id="air-telemetry-mode">--</strong></div>
+                <div class="metric-row"><span>Bateria</span><strong id="air-battery">--</strong></div>
+                <div class="air-endurance-tile">
+                  <span>Tiempo hasta reserva</span>
+                  <strong id="air-endurance-clock">--</strong>
+                  <small id="air-endurance-source">--</small>
+                </div>
+                <div class="metric-row"><span>Total estimado</span><strong id="air-total-clock">--</strong></div>
+                <div class="metric-row"><span>Reserva</span><strong id="air-reserve-state">--</strong></div>
+                <div class="metric-row"><span>Altura</span><strong id="air-altitude">--</strong></div>
+                <div class="metric-row"><span>Precision</span><strong id="air-accuracy">--</strong></div>
+                <div class="metric-row"><span>Velocidad</span><strong id="air-speed">--</strong></div>
+                <div class="metric-row"><span>Rumbo</span><strong id="air-heading">--</strong></div>
+                <div class="metric-row"><span>Antiguedad</span><strong id="air-age">--</strong></div>
+                <div class="metric-row"><span>PNT</span><strong id="air-pnt-state">--</strong></div>
+                <div class="metric-row"><span>GPS</span><strong id="air-position">--</strong></div>
+                <div class="metric-row"><span>Actualizado</span><strong id="air-updated">--</strong></div>
+              </section>
+
+              <section class="panel compact-panel validation-panel">
+                <h3>SEGURIDAD DE VUELO</h3>
+                <div class="validation-row ok"><span>Readiness</span><strong id="air-readiness-state">--</strong></div>
+                <div class="validation-row ok"><span>Geofence</span><strong id="air-geofence-state">--</strong></div>
+                <div class="validation-row warn"><span>Hardware real</span><strong id="air-real-hardware">--</strong></div>
+                <div class="validation-row ok"><span>Rol/CSRF</span><strong id="air-auth-state">--</strong></div>
+                <div class="validation-row ok"><span>Firewall</span><strong id="air-firewall-state">--</strong></div>
+                <div class="validation-row warn"><span>Comandos fisicos</span><strong>BLOQ.</strong></div>
+              </section>
+
+              <section class="panel compact-panel">
+                <h3>ENLACES AIR</h3>
+                <div class="metric-row"><span>Control IP</span><strong id="air-ip-link">--</strong></div>
+                <div class="metric-row"><span>LoRa</span><strong id="air-lora-link">--</strong></div>
+                <div class="metric-row"><span>Video</span><strong id="air-video-link">--</strong></div>
+                <div class="metric-row"><span>Fallback</span><strong>POS/SOS</strong></div>
+              </section>
+
+              <section class="panel compact-panel air-policy-panel">
+                <h3>POLITICA AIR</h3>
+                <div class="metric-row"><span>Plano comando</span><strong id="air-command-plane">--</strong></div>
+                <div class="metric-row"><span>Control primario</span><strong id="air-control-primary">--</strong></div>
+                <div class="metric-row"><span>Fallback</span><strong id="air-policy-fallback">--</strong></div>
+                <div class="metric-row"><span>Video LoRa</span><strong id="air-lora-media">--</strong></div>
+              </section>
+
+              <section class="panel compact-panel air-command-policy">
+                <h3>COMANDOS</h3>
+                <div id="air-allowed-commands" class="command-chip-list"></div>
+              </section>
+
+              <section class="panel compact-panel air-blocked-panel">
+                <h3>BLOQUEOS</h3>
+                <div id="air-blocked-families" class="blocked-family-list"></div>
+              </section>
+
+              <section class="panel compact-panel air-diagnostic-panel">
+                <h3>DIAGNOSTICO</h3>
+                <div class="metric-row"><span>Accion</span><strong id="air-recommended-action">--</strong></div>
+                <div id="air-readiness-checks" class="readiness-check-list"></div>
+                <div id="air-readiness-reasons" class="readiness-reason-list"></div>
+              </section>
+            </aside>
+          </div>
+
+          <details class="panel air-audit-panel" open>
+            <summary>Auditoria Air</summary>
+            <div id="air-audit" class="item-list"></div>
+          </details>
+        </section>
+
+        <section class="view" id="view-modules">
+          <div class="modules-layout">
+            <section class="panel modules-main-panel">
+              <div class="section-head">
+                <div>
+                  <h3>MODULOS TRILYNK</h3>
+                  <p>Registro local de capacidades. Instalacion bloqueada salvo paquete firmado y aprobado.</p>
+                </div>
+                <div class="module-trust-chip">TRUSTED ONLY</div>
+              </div>
+
+              <div class="module-summary-strip">
+                <div><span>Instalados</span><strong id="modules-installed-count">--</strong></div>
+                <div><span>Verificados</span><strong id="modules-verified-count">--</strong></div>
+                <div><span>Bloqueados</span><strong id="modules-blocked-count">--</strong></div>
+                <div><span>Modo</span><strong id="modules-policy-mode">--</strong></div>
+              </div>
+
+              <div class="module-grid" id="module-grid"></div>
+            </section>
+
+            <aside class="modules-side">
+              <section class="panel compact-panel validation-panel">
+                <h3>POLITICA DE CONFIANZA</h3>
+                <div class="validation-row ok"><span>Codigo dinamico</span><strong id="modules-dynamic-state">--</strong></div>
+                <div class="validation-row ok"><span>Sin firma</span><strong id="modules-unsigned-state">--</strong></div>
+                <div class="validation-row ok"><span>Firewall</span><strong id="modules-firewall-state">--</strong></div>
+                <div class="validation-row ok"><span>Sesion</span><strong id="modules-session-state">--</strong></div>
+              </section>
+
+              <section class="panel compact-panel">
+                <h3>PROTECCIONES</h3>
+                <p class="module-policy-copy" id="modules-required-protections">--</p>
+              </section>
+
+              <section class="panel compact-panel module-blocked-panel">
+                <h3>BLOQUEOS</h3>
+                <div id="module-blocked-reasons" class="blocked-family-list"></div>
+              </section>
+
+              <section class="panel compact-panel">
+                <h3>INSTALACION</h3>
+                <button class="button secondary" type="button">Importar paquete firmado</button>
+                <button class="button danger" type="button">Bloquear desconocidos</button>
+                <p class="module-policy-copy">Controles visuales. El backend actual solo expone registro de confianza; no instala paquetes.</p>
+              </section>
+            </aside>
+          </div>
+        </section>
+
+        <section class="view" id="view-sos">
+          <div class="sos-layout">
+            <section class="panel sos-main-panel">
+              <div class="sos-alert-banner">
+                <div class="sos-alert-icon">!</div>
+                <div>
+                  <h3>GESTION DE EMERGENCIA</h3>
+                  <p>Flujo local prioritario con posicion, persistencia y bitacora. La aceptacion local no equivale a entrega externa.</p>
+                </div>
+                <strong id="sos-active-state">ARMADO</strong>
+              </div>
+
+              <form class="sos-emergency-form" id="sos-form-secondary">
+                <label>Tipo de ayuda
+                  <select name="type">
+                    <option value="MEDICA">Medica</option>
+                    <option value="RESCATE">Rescate</option>
+                    <option value="ASISTENCIA">Asistencia</option>
+                  </select>
+                </label>
+                <label>Texto breve
+                  <input name="text" maxlength="48" value="SOS operador">
+                </label>
+                <label>Latitud
+                  <input name="lat" type="number" step="<REDACTED_COORDINATE>" value="<REDACTED_COORDINATE>">
+                </label>
+                <label>Longitud
+                  <input name="lon" type="number" step="<REDACTED_COORDINATE>" value="<REDACTED_COORDINATE>">
+                </label>
+                <label class="sos-confirm-check">
+                  <input name="confirm" type="checkbox" value="yes">
+                  Confirmo emergencia real/simulada de entrenamiento
+                </label>
+                <button class="button danger sos-send-button" type="submit">ENVIAR SOS</button>
+              </form>
+
+              <div class="sos-map-stage">
+                <div class="sos-map operational-sos-map">
+                  <div class="offline-map-layer" id="sos-offline-map-layer" aria-label="Cartografia offline de emergencia"></div>
+                  <div class="map-runtime-message" id="sos-map-runtime">VERIFICANDO CARTOGRAFIA</div>
+                </div>
+                <div class="sos-delivery-grid">
+                  <div><span>HaLow/IP</span><strong id="sos-ip-state">--</strong></div>
+                  <div><span>LoRa</span><strong id="sos-lora-state">--</strong></div>
+                  <div><span>GPS</span><strong id="sos-gps-state">DEMO</strong></div>
+                  <div><span>Registro mapa</span><strong id="sos-map-state">--</strong></div>
+                </div>
+              </div>
+            </section>
+
+            <aside class="sos-side">
+              <section class="panel compact-panel validation-panel">
+                <h3>VALIDACION SOS</h3>
+                <div class="validation-row ok"><span>Sesion</span><strong id="sos-session-state">--</strong></div>
+                <div class="validation-row ok"><span>CSRF</span><strong id="sos-csrf-state">--</strong></div>
+                <div class="validation-row ok"><span>LoRa SOS</span><strong id="sos-lora-capability">--</strong></div>
+                <div class="validation-row warn"><span>Anti-error</span><strong>CONFIRM.</strong></div>
+                <div class="validation-row ok"><span>Modo cerrado</span><strong id="sos-lockdown-state">--</strong></div>
+              </section>
+
+              <section class="panel compact-panel">
+                <h3>COORDINACION</h3>
+                <button class="button primary" type="button" id="sos-open-map">Abrir mapa</button>
+                <button class="button secondary" type="button" id="sos-fill-gps">Usar GPS actual</button>
+                <button class="button danger" type="button" id="sos-cancel">Cancelar SOS</button>
+                <p class="module-policy-copy">La cancelacion local se registra. Revocar una alerta ya entregada requiere confirmacion del receptor.</p>
+              </section>
+
+              <section class="panel compact-panel">
+                <h3>ENTREGA</h3>
+                <div class="metric-row"><span>Prioridad</span><strong>P0</strong></div>
+                <div class="metric-row"><span>Payload max</span><strong id="sos-payload-max">--</strong></div>
+                <div class="metric-row"><span>Audio/video</span><strong>BLOQ.</strong></div>
+                <div class="metric-row"><span>Tipo</span><strong>LoRa texto/pos</strong></div>
+              </section>
+
+              <section class="panel compact-panel link-decision-log">
+                <h3>BITACORA SOS</h3>
+                <div id="sos-log" class="item-list"></div>
+              </section>
+            </aside>
+          </div>
+        </section>
+
+        <section class="view" id="view-field">
+          <div class="field-validation-layout">
+            <section class="panel field-validation-main">
+              <div class="section-head">
+                <div>
+                  <h3>VALIDACION DE CAMPO</h3>
+                  <p>Campana trazable. Las pruebas fisicas nunca se aprueban automaticamente.</p>
+                </div>
+                <span class="map-mode" id="field-campaign-status">NO INICIADA</span>
+              </div>
+              <div class="field-toolbar">
+                <label>Equipo / despliegue
+                  <input id="field-device-label" maxlength="80" placeholder="Tablet Alfa / salida 01">
+                </label>
+                <button class="button primary" id="field-start" type="button">Iniciar campana</button>
+                <button class="button" id="field-automatic" type="button">Checks automaticos</button>
+                <button class="button success" id="field-complete" type="button">Cerrar validacion</button>
+              </div>
+              <div class="field-check-list" id="field-check-list"></div>
+            </section>
+            <aside class="field-validation-side">
+              <section class="panel compact-panel">
+                <h3>READINESS</h3>
+                <div class="field-summary-grid">
+                  <span><small>Aprobados</small><strong id="field-pass">0</strong></span>
+                  <span><small>Pendientes</small><strong id="field-pending">15</strong></span>
+                  <span><small>Fallidos</small><strong id="field-fail">0</strong></span>
+                  <span><small>Bloqueados</small><strong id="field-blocked">0</strong></span>
+                </div>
+                <div class="sync-notice" id="field-readiness-note">Inicie una campana antes del despliegue.</div>
+              </section>
+              <section class="panel compact-panel">
+                <h3>EVIDENCIA LOCAL</h3>
+                <div class="field-evidence" id="field-live-evidence"></div>
+              </section>
+              <section class="panel compact-panel warning-panel">
+                <h3>LIMITES HONESTOS</h3>
+                <p>GPS, brujula, rotacion, suspension Android, audio, operacion multidispositivo, corte de red y central TAK requieren prueba fisica o externa. Las coordenadas exactas no se guardan en esta evidencia.</p>
+              </section>
+            </aside>
+          </div>
+        </section>
+
+        <section class="view" id="view-release">
+          <div class="release-layout">
+            <section class="panel release-main">
+              <div class="section-head">
+                <div>
+                  <h3>PUERTA DE LIBERACION</h3>
+                  <p>Preflight sellado y temporal. La liberacion privada permanece en NO-GO sin evidencia fisica completa.</p>
+                </div>
+                <span class="map-mode" id="release-status">SIN PREFLIGHT</span>
+              </div>
+              <div class="release-toolbar">
+                <label>Canal
+                  <select id="release-channel">
+                    <option value="development">Desarrollo local</option>
+                    <option value="pilot">Liberacion privada de campo</option>
+                    <option value="production">Produccion</option>
+                  </select>
+                </label>
+                <button class="button primary" id="release-preflight" type="button">Ejecutar preflight</button>
+                <button class="button success" id="release-candidate" type="button">Crear candidato</button>
+              </div>
+              <div class="release-check-list" id="release-check-list"></div>
+              <section class="continuum-preflight" aria-labelledby="continuum-title">
+                <div class="section-head">
+                  <div>
+                    <h3 id="continuum-title">GATE 17.0 / PRERREQUISITOS CONTINUUM</h3>
+                    <p>Evaluacion determinista de evidencia de Campo y Ensayo. No habilita subgates con datos simulados.</p>
+                  </div>
+                  <span class="map-mode" id="continuum-status">SIN EVALUAR</span>
+                </div>
+                <div class="continuum-summary">
+                  <strong id="continuum-score">0% / confianza 0%</strong>
+                  <span id="continuum-declaration">La evaluacion se carga desde evidencia de Campo y Ensayo.</span>
+                  <span>Siguiente autorizado: <b id="continuum-next">BLOQUEADO</b></span>
+                </div>
+                <div class="release-check-list" id="continuum-check-list"></div>
+              </section>
+            </section>
+            <aside class="release-side">
+              <section class="panel compact-panel">
+                <h3>DECISION</h3>
+                <div class="release-score"><strong id="release-score">0</strong><span>%</span></div>
+                <div class="sync-notice" id="release-declaration">Ejecute el preflight del canal deseado.</div>
+                <div class="metric-row"><span>Ultimo preflight</span><strong id="release-last">--</strong></div>
+                <div class="metric-row"><span>Vigencia</span><strong id="release-validity">--</strong></div>
+                <div class="metric-row"><span>Sello</span><strong id="release-seal">--</strong></div>
+                <div class="metric-row"><span>Alcance</span><strong id="release-scope">--</strong></div>
+                <div class="metric-row"><span>Candidato</span><strong id="release-latest-candidate">--</strong></div>
+                <div class="sync-notice warning" id="release-field-warning">Un candidato local no habilita despliegue de campo.</div>
+              </section>
+              <section class="panel compact-panel">
+                <h3>RECUPERACION LOCAL</h3>
+                <p>Snapshot operativo sin credenciales, claves privadas ni certificados.</p>
+                <div class="release-recovery-actions">
+                  <button class="button" id="recovery-create" type="button">Crear snapshot</button>
+                  <button class="button" id="recovery-verify" type="button">Verificar snapshot</button>
+                </div>
+                <div class="metric-row"><span>Paquete</span><strong id="recovery-package">--</strong></div>
+                <div class="metric-row"><span>SHA-256</span><strong id="recovery-sha">--</strong></div>
+                <div class="metric-row"><span>Integridad</span><strong id="recovery-integrity">PENDIENTE</strong></div>
+              </section>
+              <section class="panel compact-panel warning-panel">
+                <h3>RESTAURACION CONTROLADA</h3>
+                <p>La consola verifica snapshots pero no sobrescribe datos en caliente. La restauracion exige detener Core, respaldar el estado actual y documentar responsable.</p>
+              </section>
+            </aside>
+          </div>
+        </section>
+
+        <section class="view" id="view-drill">
+          <div class="field-validation-layout">
+            <section class="panel field-validation-main">
+              <div class="section-head">
+                <div>
+                  <h3>ENSAYO INTEGRAL DE DESPLIEGUE</h3>
+                  <p>Hardware, corte WAN, cola durable y recibo TAK con evidencia real.</p>
+                </div>
+                <span class="map-mode" id="drill-status">NO INICIADO</span>
+              </div>
+              <div class="field-toolbar">
+                <label>Salida / equipo
+                  <input id="drill-label" maxlength="100" placeholder="Salida 01 / Tablet Alfa">
+                </label>
+                <button class="button primary" id="drill-start" type="button">Iniciar ensayo</button>
+                <button class="button" id="drill-automatic" type="button">Capturar automaticos</button>
+                <button class="button success" id="drill-complete" type="button">Cerrar ensayo</button>
+              </div>
+              <div class="field-check-list" id="drill-step-list"></div>
+            </section>
+            <aside class="field-validation-side">
+              <section class="panel compact-panel">
+                <h3>PROGRESO REAL</h3>
+                <div class="field-summary-grid">
+                  <span><small>Aprobados</small><strong id="drill-pass">0</strong></span>
+                  <span><small>Pendientes</small><strong id="drill-pending">16</strong></span>
+                  <span><small>Fallidos</small><strong id="drill-fail">0</strong></span>
+                  <span><small>Bloqueados</small><strong id="drill-blocked">0</strong></span>
+                </div>
+                <div class="sync-notice" id="drill-note">No se aprueba hardware sin lectura física.</div>
+              </section>
+              <section class="panel compact-panel">
+                <h3>EVIDENCIA DEL DISPOSITIVO</h3>
+                <div class="field-evidence" id="drill-live-evidence"></div>
+              </section>
+              <section class="panel compact-panel warning-panel">
+                <h3>CORTE SEGURO</h3>
+                <p>Corte únicamente la salida WAN manteniendo la LAN y Core. No desactive la interfaz que conecta el dispositivo a TRILYNK. El sistema nunca modifica la red por sí mismo.</p>
+              </section>
+            </aside>
+          </div>
+        </section>
+
+        <section class="view" id="view-logs">
+          <div class="panel sync-console-panel">
+            <div class="section-head">
+              <div>
+                <h3>Sincronizacion offline-first</h3>
+                <p>Cola durable local, reintentos idempotentes y conflictos de revision.</p>
+              </div>
+              <div class="export-actions">
+                <span class="map-mode" id="sync-mode">LOCAL ONLY</span>
+                <button class="button primary" id="sync-run" type="button">Sincronizar ahora</button>
+              </div>
+            </div>
+            <div class="sync-summary">
+              <span><small>Pendientes</small><strong id="sync-pending">--</strong></span>
+              <span><small>Reintentos</small><strong id="sync-retry">--</strong></span>
+              <span><small>Entregados</small><strong id="sync-delivered">--</strong></span>
+              <span><small>Conflictos</small><strong id="sync-conflicts">--</strong></span>
+              <span><small>Fallidos</small><strong id="sync-failed">--</strong></span>
+              <span><small>Listos ahora</small><strong id="sync-due">--</strong></span>
+            </div>
+            <div class="sync-notice" id="sync-notice">Operando localmente. Ningun dato depende de la conexion central.</div>
+            <div class="sync-link-status" aria-label="Estado del gateway TAK">
+              <span><small>Destino</small><strong id="sync-target">NO CONFIGURADO</strong></span>
+              <span><small>TLS</small><strong id="sync-tls">--</strong></span>
+              <span><small>mTLS</small><strong id="sync-mtls">--</strong></span>
+              <span><small>Certificado</small><strong id="sync-cert">--</strong></span>
+              <span><small>Auto / ultimo</small><strong id="sync-last-attempt">--</strong></span>
+            </div>
+            <div class="sync-entry-list" id="sync-entry-list"></div>
+          </div>
+          <div class="panel operation-export-panel">
+            <div class="section-head">
+              <div>
+                <h3>Exportacion operativa firmada</h3>
+                <p>Paquete completo de mision, manifest local, SHA-256 y verificacion de integridad.</p>
+              </div>
+              <div class="export-actions">
+                <button class="button primary" id="operation-export" type="button">Generar paquete</button>
+                <button class="button" id="operation-verify" type="button">Verificar</button>
+                <button class="button" id="operation-open-manifest" type="button">Abrir manifest</button>
+                <button class="button" id="operation-download-package" type="button">Descargar paquete</button>
+                <button class="button" id="operation-copy-sha" type="button">Copiar SHA-256</button>
+                <button class="button danger" id="operation-delete-package" type="button">Limpiar seleccionado</button>
+              </div>
+            </div>
+            <div class="export-grid">
+              <div class="metric-row">
+                <span>Estado</span>
+                <strong id="operation-export-state">Sin paquete</strong>
+              </div>
+              <div class="metric-row">
+                <span>SHA-256</span>
+                <strong id="operation-export-sha">--</strong>
+              </div>
+              <div class="metric-row">
+                <span>Firma local</span>
+                <strong id="operation-export-signature">--</strong>
+              </div>
+              <div class="metric-row">
+                <span>Verificacion</span>
+                <strong id="operation-export-verify">Pendiente</strong>
+              </div>
+            </div>
+            <div class="export-paths">
+              <label>Paquete JSON
+                <input id="operation-export-package" readonly value="Sin paquete generado">
+              </label>
+              <label>Manifest
+                <input id="operation-export-manifest" readonly value="Sin manifest generado">
+              </label>
+            </div>
+            <div class="export-compact" id="operation-export-compact">
+              <span><small>Configuracion</small><strong>--</strong></span>
+              <span><small>Plan</small><strong>--</strong></span>
+              <span><small>Mensajes</small><strong>--</strong></span>
+              <span><small>Registros</small><strong>--</strong></span>
+              <span><small>Media</small><strong>--</strong></span>
+              <span><small>Air</small><strong>--</strong></span>
+            </div>
+            <pre class="export-preview" id="operation-export-preview">Genera el paquete para ver el manifest operativo.</pre>
+            <details class="export-history" open>
+              <summary>Historial de exportaciones</summary>
+              <div class="export-history-meta">
+                <span>Ultimo verificado: <strong id="operation-last-verified">--</strong></span>
+                <span>Retencion: <strong id="operation-retention-state">--</strong></span>
+                <button class="button" id="operation-refresh-history" type="button">Actualizar historial</button>
+                <button class="button danger" id="operation-apply-retention" type="button">Aplicar retencion</button>
+              </div>
+              <div class="export-retention-grid">
+                <span><small>Max paquetes</small><strong id="operation-retention-max">--</strong></span>
+                <span><small>Max edad</small><strong id="operation-retention-age">--</strong></span>
+                <span><small>Verificados</small><strong id="operation-retention-verified">--</strong></span>
+                <span><small>Pendientes</small><strong id="operation-retention-pending">--</strong></span>
+                <span><small>Elegibles</small><strong id="operation-retention-eligible">--</strong></span>
+              </div>
+              <div class="export-history-list" id="operation-export-history">
+                <div class="item">Sin exportaciones registradas</div>
+              </div>
+            </details>
+          </div>
+            <div class="panel report-panel">
+              <div class="section-head">
+                <h3>Reporte de mision</h3>
+                <button class="button primary" id="export-report" type="button">Exportar JSON</button>
+              </div>
+              <pre class="report-preview" id="report-preview">Sin reporte exportado</pre>
+          </div>
+            <div class="panel privacy-observability-panel">
+              <div class="section-head">
+                <div>
+                  <h3>Seguridad, privacidad y observabilidad</h3>
+                  <p>Metricas locales agregadas. No captura cuerpos, consultas, coordenadas precisas ni credenciales.</p>
+                </div>
+                <span class="badge warn" id="privacy-operational-state">--</span>
+              </div>
+              <div class="observability-grid">
+                <span><small>Solicitudes</small><strong id="obs-request-count">--</strong></span>
+                <span><small>Latencia media</small><strong id="obs-average-latency">--</strong></span>
+                <span><small>Errores 5xx</small><strong id="obs-server-errors">--</strong></span>
+                <span><small>En vuelo</small><strong id="obs-inflight">--</strong></span>
+                <span><small>Auditoria</small><strong id="obs-audit-state">--</strong></span>
+              </div>
+              <div class="privacy-columns">
+                <section>
+                  <h4>Controles activos</h4>
+                  <div class="health-check-list" id="privacy-control-list"></div>
+                </section>
+                <section>
+                  <h4>Limites conocidos</h4>
+                  <div class="health-alert-list" id="privacy-risk-list"></div>
+                </section>
+              </div>
+            </div>
+            <div class="panel audit-console-panel">
+              <div class="section-head">
+                <div>
+                  <h3>Auditoria operativa</h3>
+                  <p>Cadena hash, filtros, alertas criticas y exportacion del registro.</p>
+                </div>
+                <div class="export-actions">
+                  <select id="audit-event-filter" aria-label="Filtro evento">
+                    <option value="">Todos los eventos</option>
+                  </select>
+                  <select id="audit-severity-filter" aria-label="Filtro severidad">
+                    <option value="">Todas</option>
+                    <option value="CRITICAL">Criticas</option>
+                    <option value="WARNING">Advertencias</option>
+                    <option value="INFO">Info</option>
+                  </select>
+                  <button class="button" id="audit-apply-filter" type="button">Filtrar</button>
+                  <button class="button primary" id="audit-export" type="button">Exportar auditoria</button>
+                </div>
+              </div>
+              <div class="audit-integrity-grid">
+                <span><small>Cadena</small><strong id="audit-chain-state">--</strong></span>
+                <span><small>Entradas</small><strong id="audit-entry-count">--</strong></span>
+                <span><small>Criticas</small><strong id="audit-critical-count">--</strong></span>
+                <span><small>Advertencias</small><strong id="audit-warning-count">--</strong></span>
+                <span><small>Ultimo sello</small><strong id="audit-last-hash">--</strong></span>
+              </div>
+              <div class="audit-alert" id="audit-critical-alert">Sin alertas criticas recientes</div>
+              <div class="audit-list" id="audit-console-list"></div>
+            </div>
+            <div class="grid two">
+            <details class="panel" open>
+              <summary>Eventos CoT</summary>
+              <div id="events" class="item-list"></div>
+            </details>
+            <details class="panel" open>
+              <summary>Outbox</summary>
+              <div id="outbox" class="item-list"></div>
+            </details>
+          </div>
+        </section>
+
+        <section class="toast" id="toast" aria-live="polite"></section>
+      </main>
+      <nav class="mobile-bottom-nav" aria-label="Navegacion operativa movil">
+        <button class="nav-button mobile-nav-button is-active" type="button" data-view="overview"><span>MAP</span><strong>MAPA</strong></button>
+        <button class="nav-button mobile-nav-button" type="button" data-view="operations"><span>MSG</span><strong>MENSAJES</strong></button>
+        <button class="nav-button mobile-nav-button" type="button" data-view="plan"><span>PLN</span><strong>PLAN</strong></button>
+        <button class="nav-button mobile-nav-button mobile-nav-sos" type="button" data-view="sos"><span>SOS</span><strong>SOS</strong></button>
+        <button class="mobile-nav-button" id="mobile-more" type="button" aria-label="Abrir mas funciones"><span>MENU</span><strong>MAS</strong></button>
+      </nav>
+    </div>
+    <section class="context-action-panel" id="context-action-panel" role="dialog" aria-modal="false" aria-labelledby="context-action-title" hidden>
+      <header class="context-action-head">
+        <div>
+          <span class="context-action-kicker">ACCESO CONTEXTUAL</span>
+          <h2 id="context-action-title">SIN ENTIDAD SELECCIONADA</h2>
+          <p id="context-action-subtitle">Seleccione un operador o activo verificable en el mapa.</p>
+        </div>
+        <button class="icon-button" id="context-action-close" type="button" aria-label="Cerrar acciones contextuales" title="Cerrar">X</button>
+      </header>
+      <div class="context-action-evidence" id="context-action-evidence" aria-live="polite">
+        <span>ESTADO <strong>UNAVAILABLE</strong></span>
+        <span>RUTA <strong>OFFLINE</strong></span>
+      </div>
+      <div class="context-action-list" id="context-action-list" role="group" aria-label="Acciones disponibles"></div>
+      <p class="context-action-safety">Las acciones abren un flujo verificable. Ninguna llamada, transferencia, tarea o alerta se ejecuta con este primer toque.</p>
+    </section>
+    <section class="pwa-status-panel" id="pwa-status-panel" role="dialog" aria-modal="false" aria-labelledby="pwa-status-title" hidden>
+      <header>
+        <div>
+          <span class="context-action-kicker">RUNTIME PRIVADO</span>
+          <h2 id="pwa-status-title">PWA Y LIFECYCLE</h2>
+          <p>Instalacion local, continuidad offline y actualizacion controlada.</p>
+        </div>
+        <button class="icon-button" id="pwa-status-close" type="button" aria-label="Cerrar estado PWA" title="Cerrar">X</button>
+      </header>
+      <div class="pwa-runtime-grid" aria-live="polite">
+        <span><small>LIFECYCLE</small><strong id="pwa-lifecycle-state">INICIANDO</strong></span>
+        <span><small>RED</small><strong id="pwa-network-state">--</strong></span>
+        <span><small>CONTEXTO</small><strong id="pwa-secure-state">--</strong></span>
+        <span><small>MODO</small><strong id="pwa-display-state">NAVEGADOR</strong></span>
+        <span><small>SERVICE WORKER</small><strong id="pwa-worker-state">VERIFICANDO</strong></span>
+        <span><small>BUILD</small><strong id="pwa-build-state">gate-14</strong></span>
+      </div>
+      <p class="pwa-runtime-note" id="pwa-runtime-note">Los datos operativos persistentes permanecen en Core/Edge; la PWA conserva solo contexto visual no secreto.</p>
+      <div class="pwa-runtime-actions">
+        <button class="button" id="pwa-install" type="button" disabled>Instalar PWA</button>
+        <button class="button primary" id="pwa-apply-update" type="button" disabled>Aplicar actualizacion</button>
+      </div>
+    </section>
+    <button class="field-sos" id="field-sos" type="button" aria-label="Abrir gestion SOS; no envia una alerta" title="Abrir gestion SOS; requiere confirmacion">SOS</button>
+    <div class="shell-backdrop" id="shell-backdrop" aria-hidden="true"></div>
+
+    <section class="login-screen" id="login-screen" aria-labelledby="login-title">
+      <form class="login-panel" id="login-form">
+        <div class="brand login-brand">
+          <div class="mark" aria-hidden="true"></div>
+          <div>
+            <h1 id="login-title">TRILYNK Command</h1>
+            <p>Acceso local de operador</p>
+          </div>
+        </div>
+        <label>Operador
+          <input name="username" autocomplete="username" value="admin">
+        </label>
+        <label>Clave local
+          <input name="passphrase" type="password" autocomplete="current-password">
+        </label>
+        <button class="button primary" type="submit">Iniciar sesion</button>
+        <p class="login-status" id="login-status" aria-live="polite"></p>
+        <p class="login-note">Sesion temporal local con proteccion CSRF para acciones operativas.</p>
+      </form>
+    </section>
+
+    <link rel="stylesheet" href="/command/gate-15-4.css?v=gate-17-5-operator-dedupe-1">
+    <script src="/command/app.js?v=gate-17-5-operator-dedupe-1" type="module"></script>
+  </body>
+</html>

@@ -51,9 +51,16 @@ El script solo modifica variables de entorno de la sesion actual:
 - `JAVA_HOME`
 - `ANDROID_HOME`
 - `ANDROID_SDK_ROOT`
+- `GRADLE_USER_HOME`
+- `JAVA_TOOL_OPTIONS`
 - `Path`
 
 No usa `setx`, no modifica el Registro y no instala herramientas globales.
+
+En este host, `JAVA_TOOL_OPTIONS` fuerza el fallback TCP loopback interno de
+`java.nio.Pipe` porque la implementacion AF_UNIX de Windows falla al conectar.
+La opcion se hereda en los procesos Gradle, se pierde al cerrar la sesion y no
+abre ningun puerto externo.
 
 ## Licencias Android SDK
 

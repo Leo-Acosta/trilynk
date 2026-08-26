@@ -54,7 +54,7 @@ import {
   evaluateUpdateReadiness
 } from "./pwa-lifecycle.js";
 
-const CLIENT_BUILD = "gate-17-1-map-first-3";
+const CLIENT_BUILD = "gate-17-5-operator-dedupe-1";
 const MAP_WORKSPACE_KEY = "trilynk.map.workspace.v1";
 const ATTACHMENT_MAX_BYTES = 50 * 1024 * 1024;
 const ATTACHMENT_CHUNK_BYTES = 128 * 1024;
@@ -1187,7 +1187,12 @@ function renderOperationalSummary() {
 
 function renderOperationalEntities() {
   const all = Array.isArray(state.entities?.entities) ? state.entities.entities : [];
+  const localOperatorId = currentSession && locationState.current
+    ? `operator:${currentSession.username}`
+    : null;
   const visible = all.filter((entity) => {
+    // The live browser marker owns the authenticated operator while GPS is active.
+    if (localOperatorId && entity.id === localOperatorId) return false;
     const layer = ["WAYPOINT", "CHECKPOINT"].includes(entity.type) ? "WAYPOINT" : entity.type;
     return enabledEntityLayers.has(layer);
   });
@@ -3403,6 +3408,11 @@ function renderOperatorOverlay(map, bounds) {
   const marker = document.getElementById("operator-position");
   const accuracy = document.getElementById("operator-accuracy");
   if (!marker || !accuracy) return;
+  if (offlineMap.isActive()) {
+    marker.classList.add("is-hidden");
+    accuracy.classList.add("is-hidden");
+    return;
+  }
   if (!locationState.current) {
     marker.classList.add("is-hidden");
     accuracy.classList.add("is-hidden");

@@ -1,0 +1,72 @@
+{
+  "generatedAt": "2026-08-26T20:09:52.842Z",
+  "note": "No map payload is included. Exact coordinates are omitted.",
+  "maps": [
+    {
+      "logicalName": "buenos-aires-argentina-10km",
+      "relativePath": "edge/data/maps/buenos-aires-argentina-10km.pmtiles",
+      "format": "PMTiles",
+      "sizeBytes": 8723358,
+      "sha256": "0573f54f3829754c877b684691c25adff87aec231f7d840939249aadb6e6dde7",
+      "approximateCoverage": "Región general de Buenos Aires; coordenadas exactas omitidas",
+      "zoom": "0-15 según metadatos disponibles",
+      "layers": [
+        "boundaries",
+        "buildings",
+        "earth",
+        "landcover",
+        "landuse",
+        "places",
+        "pois",
+        "roads",
+        "water"
+      ],
+      "source": "Protomaps/OpenStreetMap según metadatos locales",
+      "license": "ODbL 1.0 según metadatos locales",
+      "validation": "Web parcial; Android no verificado en esta auditoría",
+      "generatedAt": "No verificado",
+      "offline": true,
+      "fallback": true,
+      "style": "Estilo local inspeccionado",
+      "web": "PARTIAL",
+      "android": "BLOCKED",
+      "risks": [
+        "Metadatos no uniformes entre paquetes",
+        "Validación física y rendimiento pendientes"
+      ]
+    },
+    {
+      "logicalName": "buenos-aires-argentina-50km",
+      "relativePath": "edge/data/maps/buenos-aires-argentina-50km.pmtiles",
+      "format": "PMTiles",
+      "sizeBytes": 46079241,
+      "sha256": "17275a696494aaf7b7f92ff256dd1b3c4d3b47b46bf5cec21df2374125b1a53a",
+      "approximateCoverage": "Región general de Buenos Aires; coordenadas exactas omitidas",
+      "zoom": "0-15 según metadatos disponibles",
+      "layers": [
+        "boundaries",
+        "buildings",
+        "earth",
+        "landcover",
+        "landuse",
+        "places",
+        "pois",
+        "roads",
+        "water"
+      ],
+      "source": "Protomaps/OpenStreetMap según metadatos locales",
+      "license": "ODbL 1.0 según metadatos locales",
+      "validation": "Web parcial; Android no verificado en esta auditoría",
+      "generatedAt": "No verificado",
+      "offline": true,
+      "fallback": true,
+      "style": "Estilo local inspeccionado",
+      "web": "PARTIAL",
+      "android": "BLOCKED",
+      "risks": [
+        "Metadatos no uniformes entre paquetes",
+        "Validación física y rendimiento pendientes"
+      ]
+    }
+  ]
+}
